@@ -32,7 +32,10 @@ Repositorio del equipo **1X100** en el **Hack 2026 CChC** (18 al 20 de diciembre
 │   ├── domain/                        # Modelos, cargadores YAML, FFT acústico, evidencia, VLM, scoring
 │   └── backend/                       # FastAPI, SQLite WAL, outbox con TTL y reportes
 ├── docs/
-│   └── DOCUMENTO_CERO_AGUILA_V2.md    # Doc 0 + Ficha de Producto + textos Hack 2026
+│   ├── DOCUMENTO_CERO_AGUILA_V2.md    # Doc 0 + Ficha de Producto + textos Hack 2026
+│   ├── PROBLEMA_PITCH.md              # El problema en una página, para el pitch
+│   ├── FUNDAMENTACION_PROBLEMA.md     # Problema detallado: alcance, evidencia, indicadores
+│   └── fuentes/                       # Documentos de trabajo originales (.docx y .md)
 ├── tests/                             # Suite pytest
 └── scripts/run_local.ps1              # Arranque local en Windows
 ```

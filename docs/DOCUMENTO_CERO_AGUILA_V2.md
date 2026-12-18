@@ -13,11 +13,18 @@ En la primera versión (cámaras CCTV + drones para seguridad), detectamos junto
 
 El pivote **Águila 2.0** elimina toda fricción de hardware: usa el único dispositivo que ya está en el **100% de las faenas** —el celular del inspector— y ataca uno de los mayores dolores económicos de las constructoras e inmobiliarias: **retrabajos, postventa y recontratación a ciegas de subcontratistas**.
 
+### 1.1 Alcance acotado (18-12-2026)
+
+La versión completa quedó demasiado grande para demostrarse bien en el hackathon. El problema se fija en **la gestión tardía y poco trazable de los hallazgos de terminaciones**, y la demo se limita a **un flujo completo en un baño**: hallazgo → responsable y cláusula → plazo → cierre con foto antes/después → índice del subcontratista. VLM, retención automática de Estado de Pago, otros recintos y drones pasan al roadmap.
+
+- Problema para el pitch: [PROBLEMA_PITCH.md](PROBLEMA_PITCH.md)
+- Fundamentación detallada, evidencia y supuestos: [FUNDAMENTACION_PROBLEMA.md](FUNDAMENTACION_PROBLEMA.md)
+
 ---
 
 ## 2. Ficha de Producto e Innovación
 
-- **Dolor que resuelve:** los hallazgos de terminaciones mueren en fotos perdidas en WhatsApp y planillas aisladas; las unidades se entregan con fallas ocultas (cerámica hueca, sellos cortados, tableros mal rotulados) que generan postventa cara (2%–5% del costo directo), y se recontratan subcontratistas deficientes obra tras obra por falta de evidencia auditable.
+- **Dolor que resuelve:** los hallazgos de terminaciones mueren en fotos perdidas en WhatsApp y planillas aisladas; las unidades se entregan con fallas ocultas (cerámica hueca, sellos cortados, tableros mal rotulados) que generan postventa cara (la ley hace responsable al vendedor por 3 años en terminaciones; costo sobre el costo directo por validar), y se recontratan subcontratistas deficientes obra tras obra por falta de evidencia auditable.
 - **A quién apunta (ICP):** Constructoras e inmobiliarias en Chile en etapa de terminaciones y entrega de edificios/viviendas (Comprador: Gerencia de Operaciones/Construcción/Calidad; Usuario primario: Jefe de Calidad, ITO, Inspector de terreno; Usuario secundario: Subcontratistas).
 - **Propuesta de valor:**
   1. **Agente activo en terreno (celular):** guía acciones físicas por voz/pantalla según el **Manual de Tolerancias CChC** (*"golpea las cerámicas junto a la tina"*, *"fotografía el sello de silicona"*, *"prueba el diferencial"*).
@@ -44,9 +51,9 @@ El pivote **Águila 2.0** elimina toda fricción de hardware: usa el único disp
 
 ### Problema
 ```text
-En edificación e inmobiliaria en Chile, las fallas de terminaciones y postventa (cerámicas huecas, sellos de baño cortados, pendientes deficientes, tableros mal rotulados) cuestan entre 2% y 5% del costo directo de la obra. Hoy los hallazgos quedan dispersos en fotos de WhatsApp y planillas Excel aisladas por proyecto, sin trazabilidad de cierre ni cruce contra los contratos vigentes.
+En la etapa de terminaciones, los defectos se detectan pero no se cierran. Cerámicas huecas, sellos de baño cortados o pendientes que empozan agua quedan en fotos de WhatsApp y planillas por proyecto, sin responsable asignado, sin plazo y sin evidencia de reparación. Muchos llegan a la entrega y vuelven como reclamos de postventa, de los que el vendedor responde hasta 3 años por ley.
 
-Peor aún: como esa evidencia no se consolida, las constructoras vuelven a contratar subcontratistas con mal desempeño obra tras obra, repitiendo los mismos defectos y atrasos en entregas. Esto golpea directamente a Administradores de Obra, Jefes de Calidad, ITO, áreas de Postventa y Compras.
+Como esa evidencia no se consolida, las constructoras vuelven a contratar subcontratistas con mal desempeño obra tras obra. El problema no es detectar: es cerrar y recordar. La evidencia sectorial apunta en la misma dirección: en EE. UU. el 48% de los retrabajos se atribuye a mala comunicación e información deficiente (PlanGrid/FMI 2018), y en Chile la CChC identifica la falta de datos de obra estructurados como barrera de productividad (2020).
 ```
 
 ### Solución
