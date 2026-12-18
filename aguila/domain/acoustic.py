@@ -1,0 +1,136 @@
+"""Análisis acústico FFT (DSP liviano) para detección orientativa de cerámica hueca."""
+
+from __future__ import annotations
+
+import io
+import wave
+
+import numpy as np
+
+from aguila.domain.models import AcousticTapResult
+
+MIN_RMS_ENERGY = 250.0
+
+
+def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
+    """Analiza un audio WAV PCM 16-bit del golpe en cerámica mediante FFT.
+
+    Separación orientativa:
+    - Energía concentrada en 200-900 Hz con centroide bajo (<1100 Hz) sugiere
+      resonancia hueca (``HOLLOW_SUSPECTED``).
+    - Energía mayor en frecuencias altas con centroide >=1300 Hz sugiere apoyo
+      macizo (``SOLID_LIKELY``).
+    - Silencio o espectro ambiguo retorna ``INCONCLUSIVE_NOISE``.
+
+    Args:
+        wav_bytes: Contenido binario de archivo WAV PCM 16-bit.
+
+    Returns:
+        AcousticTapResult con métricas transparentes y mensaje guía.
+    """
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        sample_width = wf.getsampwidth()
+        channels = wf.getnchannels()
+        sample_rate = wf.getframerate()
+        n_frames = wf.getnframes()
+        raw_frames = wf.readframes(n_frames)
+
+    if sample_width != 2:
+        raise ValueError("Solo se admite WAV PCM de 16 bits.")
+    if sample_rate <= 0 or n_frames == 0:
+        raise ValueError("El archivo WAV no contiene muestras válidas.")
+
+    samples = np.frombuffer(raw_frames, dtype=np.int16).astype(np.float64)
+    if channels > 1:
+        samples = samples.reshape(-1, channels).mean(axis=1)
+
+    duration_s = float(len(samples) / sample_rate)
+    rms_energy = float(np.sqrt(np.mean(samples**2)))
+
+    if rms_energy < MIN_RMS_ENERGY:
+        return AcousticTapResult(
+            classification="INCONCLUSIVE_NOISE",
+            low_band_ratio=0.0,
+            spectral_centroid_hz=0.0,
+            rms_energy=round(rms_energy, 2),
+            duration_s=round(duration_s, 3),
+            sample_rate_hz=sample_rate,
+            confidence=0.2,
+            guidance_message=(
+                "Señal insuficiente o silencio detectado. Golpea la cerámica con firmeza "
+                "a 10-20 cm del micrófono y vuelve a grabar 3 segundos."
+            ),
+        )
+
+    windowed = samples * np.hanning(len(samples))
+    spectrum = np.abs(np.fft.rfft(windowed))
+    freqs = np.fft.rfftfreq(len(windowed), d=1.0 / sample_rate)
+
+    band_mask = (freqs >= 200.0) & (freqs <= 4000.0)
+    low_mask = (freqs >= 200.0) & (freqs <= 900.0)
+
+    total_power = float(np.sum(spectrum[band_mask] ** 2))
+    low_power = float(np.sum(spectrum[low_mask] ** 2))
+
+    if total_power <= 1e-12:
+        return AcousticTapResult(
+            classification="INCONCLUSIVE_NOISE",
+            low_band_ratio=0.0,
+            spectral_centroid_hz=0.0,
+            rms_energy=round(rms_energy, 2),
+            duration_s=round(duration_s, 3),
+            sample_rate_hz=sample_rate,
+            confidence=0.25,
+            guidance_message="No se detectó energía útil en banda 200-4000 Hz. Repite el golpe.",
+        )
+
+    low_band_ratio = float(min(1.0, max(0.0, low_power / total_power)))
+    band_mag = spectrum[band_mask]
+    band_freqs = freqs[band_mask]
+    centroid_hz = float(np.sum(band_freqs * band_mag) / (np.sum(band_mag) + 1e-12))
+
+    if low_band_ratio >= 0.58 and centroid_hz < 1100.0:
+        confidence = min(0.95, round(0.65 + (low_band_ratio - 0.58) * 0.7, 2))
+        return AcousticTapResult(
+            classification="HOLLOW_SUSPECTED",
+            low_band_ratio=round(low_band_ratio, 3),
+            spectral_centroid_hz=round(centroid_hz, 1),
+            rms_energy=round(rms_energy, 2),
+            duration_s=round(duration_s, 3),
+            sample_rate_hz=sample_rate,
+            confidence=confidence,
+            guidance_message=(
+                "Se detecta resonancia grave compatible con cerámica hueca. "
+                "Toma una foto del paño y abre observación para revisión de adherencia."
+            ),
+        )
+
+    if low_band_ratio <= 0.42 and centroid_hz >= 1300.0:
+        confidence = min(0.95, round(0.65 + (0.42 - low_band_ratio) * 0.7, 2))
+        return AcousticTapResult(
+            classification="SOLID_LIKELY",
+            low_band_ratio=round(low_band_ratio, 3),
+            spectral_centroid_hz=round(centroid_hz, 1),
+            rms_energy=round(rms_energy, 2),
+            duration_s=round(duration_s, 3),
+            sample_rate_hz=sample_rate,
+            confidence=confidence,
+            guidance_message=(
+                "Respuesta aguda compatible con buen asentamiento. "
+                "Registra foto de respaldo y continúa al siguiente paso."
+            ),
+        )
+
+    return AcousticTapResult(
+        classification="INCONCLUSIVE_NOISE",
+        low_band_ratio=round(low_band_ratio, 3),
+        spectral_centroid_hz=round(centroid_hz, 1),
+        rms_energy=round(rms_energy, 2),
+        duration_s=round(duration_s, 3),
+        sample_rate_hz=sample_rate,
+        confidence=0.4,
+        guidance_message=(
+            "Resultado acústico ambiguo o con ruido de obra. Repite el golpe "
+            "evitando eco/conversaciones o confirma manualmente."
+        ),
+    )

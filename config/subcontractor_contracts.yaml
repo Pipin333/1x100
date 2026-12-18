@@ -1,0 +1,47 @@
+contracts_version: "1.0.0"
+
+contracts:
+  - subcontractor_id: "SUB-CERAMICAS-SUR"
+    company_name: "Cerámicas Sur Ltda."
+    contract_code: "CT-2026-014"
+    specialties:
+      - "REVESTIMIENTOS"
+    clause_ref: "Cláusula 4.2 — Calidad y adherencia de revestimientos cerámicos"
+    sla_hours: 48
+    retention_pct: 7.0
+    payment_state_ref_clp: 18500000
+    contact_channel: "Telegram_CerSur"
+
+  - subcontractor_id: "SUB-GASFITERIA-ANDES"
+    company_name: "Sanitaria Los Andes SpA"
+    contract_code: "CT-2026-019"
+    specialties:
+      - "GASFITERIA_SELLOS"
+    clause_ref: "Cláusula 5.1 — Estanqueidad, sellos húmedos y desagües"
+    sla_hours: 24
+    retention_pct: 8.0
+    payment_state_ref_clp: 14200000
+    contact_channel: "Telegram_LosAndes"
+
+  - subcontractor_id: "SUB-ELECTRICA-PACIFICO"
+    company_name: "Instalaciones Eléctricas Pacífico"
+    contract_code: "CT-2026-022"
+    specialties:
+      - "ELECTRICIDAD"
+    clause_ref: "Cláusula 6.3 — Seguridad eléctrica, diferenciales y rotulación SEC"
+    sla_hours: 24
+    retention_pct: 10.0
+    payment_state_ref_clp: 22000000
+    contact_channel: "Telegram_ElecPacifico"
+
+  - subcontractor_id: "SUB-TERM-NORTE"
+    company_name: "Terminaciones Norte SpA"
+    contract_code: "CT-2026-027"
+    specialties:
+      - "MUEBLES_TERMINACIONES"
+      - "TERMINACIONES_GENERALES"
+    clause_ref: "Cláusula 3.4 — Mobiliario, carpintería y terminaciones interiores"
+    sla_hours: 72
+    retention_pct: 5.0
+    payment_state_ref_clp: 16000000
+    contact_channel: "Telegram_TermNorte"

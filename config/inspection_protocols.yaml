@@ -1,0 +1,86 @@
+protocol_version: "1.0.0"
+project_name: "Edificio Los Castaños — Recepción y Terminaciones"
+
+globals:
+  max_snapshot_bytes: 153600
+  outbox_ttl_s: 120.0
+  min_sharpness_laplacian: 25.0
+  min_brightness: 30.0
+  max_brightness: 245.0
+  notified_channel_default: "Telegram_Subcontratista"
+
+rooms:
+  BANO_PRINCIPAL:
+    room_name: "Baño Principal"
+    steps:
+      - step_code: "CERAMICA_ADHERENCIA"
+        title: "Adherencia de cerámicas en muro y piso"
+        capture_mode: "AUDIO_TAP_AND_PHOTO"
+        specialty: "REVESTIMIENTOS"
+        severity: "CRITICAL"
+        voice_prompt: "Golpea las cuatro esquinas y el centro de las cerámicas junto a la tina y graba tres segundos de audio. Luego toma una foto nítida del paño."
+        tolerance_ref: "Manual de Tolerancias CChC — Revestimientos cerámicos (sin sonido hueco ni desprendimiento)"
+        remediation_template: "Retirar palmetas huecas, preparar sustrato, reinstalar con adhesivo adecuado y fraguar según Manual de Tolerancias CChC."
+
+      - step_code: "SELLO_SILICONA_TINA"
+        title: "Continuidad de sellos de silicona en zonas húmedas"
+        capture_mode: "PHOTO_VLM"
+        specialty: "GASFITERIA_SELLOS"
+        severity: "CRITICAL"
+        voice_prompt: "Revisa y fotografía el sello de silicona entre tina, vanitorio y muro. Verifica que no existan cortes, burbujas ni desprendimientos."
+        tolerance_ref: "Manual de Tolerancias CChC — Sellos húmedos y estanqueidad de baños"
+        remediation_template: "Retirar completamente silicona defectuosa, limpiar/secar junta y aplicar sello sanitario antihongos continuo."
+
+      - step_code: "PENDIENTE_DESAGUE"
+        title: "Escurrimiento y pendiente hacia desagüe"
+        capture_mode: "PHOTO_VLM"
+        specialty: "GASFITERIA_SELLOS"
+        severity: "HIGH"
+        voice_prompt: "Verifica que no haya empozamiento alrededor de la rejilla y fotografía el entorno del desagüe."
+        tolerance_ref: "Manual de Tolerancias CChC — Instalaciones sanitarias y pendientes de piso"
+        remediation_template: "Corregir pendiente hacia pileta/desagüe y verificar estanqueidad mediante prueba de escurrimiento."
+
+  COCINA:
+    room_name: "Cocina"
+    steps:
+      - step_code: "CUBIERTA_Y_SELLO_LAVAPLATOS"
+        title: "Ajuste de cubierta y sello perimetral de lavaplatos"
+        capture_mode: "PHOTO_VLM"
+        specialty: "MUEBLES_TERMINACIONES"
+        severity: "HIGH"
+        voice_prompt: "Inspecciona visualmente el perímetro del lavaplatos y las uniones de cubierta. Fotografía cualquier luz, corte o filtración visible."
+        tolerance_ref: "Manual de Tolerancias CChC — Mobiliario de cocina y encuentros húmedos"
+        remediation_template: "Reajustar fijaciones, sellar perímetro de lavaplatos con silicona neutra y verificar estanqueidad."
+
+      - step_code: "CERAMICA_MURO_COCINA"
+        title: "Adherencia y cantería de cerámica en muro de cocina"
+        capture_mode: "AUDIO_TAP_AND_PHOTO"
+        specialty: "REVESTIMIENTOS"
+        severity: "HIGH"
+        voice_prompt: "Golpea suavemente los paños de cerámica sobre la cubierta durante tres segundos y toma una foto de frente."
+        tolerance_ref: "Manual de Tolerancias CChC — Revestimientos cerámicos de cocina"
+        remediation_template: "Reponer piezas con sonido hueco y uniformar cantería/frague del paño afectado."
+
+  TABLERO_ELECTRICO:
+    room_name: "Tablero Eléctrico"
+    steps:
+      - step_code: "DIFERENCIAL_Y_ROTULACION"
+        title: "Prueba física de diferencial y rotulación de circuitos"
+        capture_mode: "GUIDED_PHYSICAL_AND_PHOTO"
+        specialty: "ELECTRICIDAD"
+        severity: "CRITICAL"
+        voice_prompt: "Presiona el botón de test del diferencial para confirmar disparo físico, revisa con tester si aplica y fotografía la rotulación de circuitos. No se infieren fallas ocultas tras muro."
+        tolerance_ref: "Normativa SEC RIC — Protección diferencial y rotulación legible de tableros"
+        remediation_template: "Normalizar protección diferencial/disyuntor con instalador SEC autorizado y rotular claramente todos los circuitos."
+
+  DORMITORIO_ESTAR:
+    room_name: "Dormitorio / Estar"
+    steps:
+      - step_code: "PUERTAS_VENTANAS_Y_PINTURA"
+        title: "Cierre de puertas, ventanas y terminación de pintura"
+        capture_mode: "PHOTO_VLM"
+        specialty: "TERMINACIONES_GENERALES"
+        severity: "HIGH"
+        voice_prompt: "Abre y cierra puertas y ventanas verificando ajuste y quincallería. Fotografía rayas, manchas o terminación incompleta de pintura."
+        tolerance_ref: "Manual de Tolerancias CChC — Carpinterías, aluminio y terminaciones de pintura"
+        remediation_template: "Regular bisagras/quincallería, retocar pintura del paño completo y limpiar residuos de obra."
