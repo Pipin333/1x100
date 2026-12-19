@@ -35,3 +35,11 @@ Los agentes de IA deben seguir la misma regla: crear su propia rama, nunca hacer
 - Ejecuta las pruebas: `python -m pytest`.
 - No subas secretos: usa `.env` (está en `.gitignore`) y documenta variables nuevas en `.env.example`.
 - Mantén los servicios externos en modo `*_DRY_RUN=true` por defecto.
+
+## Skills del repositorio
+
+En `.claude/skills/` hay skills que Claude Code carga solas cuando la tarea las necesita (otros agentes pueden leerlas como guía):
+
+- `ux-inspeccion-movil`: diseño y revisión de pantallas de la PWA en terreno, con accesibilidad.
+- `base-datos-supabase`: esquema, migraciones, Storage y Realtime en Supabase, y migración desde SQLite.
+- `control-acceso`: roles, RLS, Supabase Auth y protección de endpoints.
