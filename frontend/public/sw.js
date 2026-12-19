@@ -1,11 +1,19 @@
-const CACHE_NAME = "aguila-shell-v3";
+const CACHE_NAME = "aguila-shell-v4";
 const SHELL_URLS = ["/", "/index.html", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_URLS))
+      .then(async (cache) => {
+        await cache.addAll(SHELL_URLS);
+        // El primer documento aún no está controlado por este worker.
+        const page = await cache.match("/index.html");
+        const html = await page.text();
+        const assets = Array.from(html.matchAll(/(?:href|src)=["'](\/assets\/[^"']+)["']/g),
+          match => match[1]);
+        if (assets.length) await cache.addAll(assets);
+      })
       .then(() => self.skipWaiting())
   );
 });

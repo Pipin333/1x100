@@ -11,6 +11,7 @@ CaptureMode = Literal[
     "PHOTO_VLM",
     "GUIDED_PHYSICAL_AND_PHOTO",
 ]
+LocalComparison = Literal["SIMILAR", "DIFFERENT", "NO_REFERENCE"]
 EvidenceKind = Literal["AUDIO_TAP", "PHOTO", "PHYSICAL_CONFIRM"]
 Specialty = Literal[
     "REVESTIMIENTOS",
@@ -238,6 +239,8 @@ class ObservationRecord(BaseModel):
     evidence_before_url: str = ""
     evidence_after_url: str = ""
     acoustic_classification: AcousticClassification | None = None
+    local_comparison: LocalComparison | None = None
+    reference_id: str | None = None
     inspector_note: str = ""
     closure_note: str = ""
     created_at: str

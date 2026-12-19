@@ -212,6 +212,14 @@ export function ManagerWorkspace({
                     {obs.inspector_note || obs.summary}
                   </p>
 
+                  {obs.local_comparison && (
+                    <div className="muted-text">
+                      <strong>Comparación en terreno · Orientativa</strong>{" "}
+                      {{SIMILAR: "Sonido similar", DIFFERENT: "Sonido distinto, revisar",
+                        NO_REFERENCE: "Audio sin referencia"}[obs.local_comparison]}
+                      {obs.reference_id && <small> · {obs.reference_id}</small>}
+                    </div>
+                  )}
                   {obs.acoustic_classification && (
                     <div className="muted-text">
                       <strong>Análisis acústico (referencial):</strong>{" "}

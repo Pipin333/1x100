@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { InspectorWorkspace } from "./components/InspectorWorkspace";
 import { ManagerWorkspace } from "./components/ManagerWorkspace";
 import { AppHeader, RoleGate, type AppRole } from "./components/RoleSelector";
+import { compare } from "./lib/tapSpectrum";
 import { recordTap3Seconds, type TapCaptureResult } from "./lib/audioTap";
 import {
   selectOfflineStore,
@@ -492,7 +493,7 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
   async function submitControlAction(
     outcome: "CONFORMANT" | "OBSERVED" | "INCOMPLETE" | "DEFERRED" | "NOT_APPLICABLE"
   ) {
-    if (!session || !activeCtrl) return;
+    if (recording || !session || !activeCtrl) return;
     const ctrl = activeCtrl;
     const provided = new Set(ctrl.provided_evidence);
     if (tapCapture) provided.add("AUDIO_TAP");
@@ -567,6 +568,10 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
         actor_id: session.session.inspector_id,
         captured_at_local: nowIso,
         physical_confirmed: physicalConfirmed,
+        ...(tapCapture ? {
+          local_comparison: tapCapture.comparison ?? "NO_REFERENCE",
+          reference_id: tapCapture.referenceId ?? "",
+        } : {}),
       },
       audio_blob: tapCapture?.wavBlob,
       photo_blob: photoCheck?.isAcceptable ? photoCheck.blob : undefined,
@@ -607,17 +612,51 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
     if (navigator.onLine) syncOutbox();
   }
 
-  async function handleTapRecord() {
+  type Calibration = {key: string; id: string; profile: number[]; rate: number};
+  const referenceKey = JSON.stringify(["tap-v1", identity.site_id, inspectorId, activeCtrl?.instance_id]);
+  const [reference, setReference] = useState<Calibration | null>(null);
+  const currentKey = useRef(referenceKey);
+  useEffect(() => {
+    currentKey.current = referenceKey;
+    setTapCapture(null);
+    try {
+      const saved = localStorage.getItem(referenceKey);
+      setReference(saved ? JSON.parse(saved) : null);
+    } catch {
+      setReference(null);
+      setBanner({kind:"warn", text:"Referencia local no disponible. Vuelve a calibrar."});
+    }
+  }, [referenceKey]);
+
+  async function handleTapRecord(calibrate: boolean) {
+    if (recording || !activeCtrl) return;
+    if (calibrate && !window.confirm("¿La correcta instalación de esta pieza ya fue verificada? Usa el mismo material y soporte que vas a inspeccionar.")) return;
+    stopSpeaking();
     setRecording(true);
+    setTapCapture(null);
     try {
       const res = await recordTap3Seconds();
-      setTapCapture(res);
-      setBanner({ kind: res.clipping ? "warn" : "ok", text: res.message });
-    } catch {
-      setBanner({
-        kind: "danger",
-        text: "No se pudo usar el micrófono. Revisa los permisos o registra tu observación manualmente.",
-      });
+      if (currentKey.current !== referenceKey) return;
+      if (calibrate) {
+        const item = {key: referenceKey, id: makeId("ref"), profile: res.profile, rate: res.rate};
+        localStorage.setItem(referenceKey, JSON.stringify(item));
+        setReference(item);
+        setBanner({kind:"ok", text:"Referencia guardada. Ahora graba la baldosa a inspeccionar."});
+        return;
+      }
+      const baseline = reference?.key === referenceKey && reference.rate === res.rate ? reference : null;
+      const comparison = baseline ? compare(baseline.profile, res.profile) : "NO_REFERENCE";
+      const message = {
+        SIMILAR: "Sonido similar a la referencia. Confirma el resultado de la inspección.",
+        DIFFERENT: "Sonido distinto. Repite la medición y revisa la pieza antes de informar.",
+        NO_REFERENCE: "Audio capturado sin comparación. Calibra y vuelve a grabar para comparar."
+      }[comparison];
+      setTapCapture({...res, comparison, referenceId: baseline?.id, message});
+      setBanner({kind:comparison === "SIMILAR" ? "info" : "warn", text:message});
+    } catch (error) {
+      setBanner({kind:"warn", text: error instanceof DOMException
+        ? "Revisa el permiso del micrófono y el almacenamiento local."
+        : error instanceof Error ? error.message : "Captura interrumpida. Reintenta."});
     } finally {
       setRecording(false);
     }
@@ -768,6 +807,7 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
   }
 
   function handleSelectControl(instanceId: string) {
+    if (recording) return;
     resetCaptureDraft();
     setSelectedInstanceId(instanceId);
     const picked = session?.controls.find((c) => c.instance_id === instanceId);
@@ -853,6 +893,7 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
             onPrepareOffline={prepareOffline}
             onSyncOutbox={syncOutbox}
             onSpeakPrompt={speakSpanish}
+            referenceReady={reference?.key === referenceKey && !!reference}
             onRecordTap={handleTapRecord}
             onPhotoPick={handlePhotoPick}
             onPhysicalConfirmChange={setPhysicalConfirmed}

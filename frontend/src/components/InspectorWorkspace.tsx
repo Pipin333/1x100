@@ -75,7 +75,8 @@ interface InspectorWorkspaceProps {
   onPrepareOffline: () => void;
   onSyncOutbox: () => void;
   onSpeakPrompt: (text: string) => void;
-  onRecordTap: () => void;
+  onRecordTap: (reference: boolean) => void;
+  referenceReady: boolean;
   onPhotoPick: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onPhysicalConfirmChange: (checked: boolean) => void;
   onInspectorTextChange: (v: string) => void;
@@ -118,6 +119,7 @@ export function InspectorWorkspace({
   onSyncOutbox,
   onSpeakPrompt,
   onRecordTap,
+  referenceReady,
   onPhotoPick,
   onPhysicalConfirmChange,
   onInspectorTextChange,
@@ -401,18 +403,23 @@ export function InspectorWorkspace({
                       <div className="capture-stack">
                         {activeCtrl.required_evidence.includes("AUDIO_TAP") && (
                           <div>
+                            <p className="muted-text">Usa la misma herramienta, distancia y tipo de baldosa. Da tres golpes separados en tres segundos.</p>
+                            <button type="button" className="capture-tile" disabled={recording}
+                              onClick={() => onRecordTap(true)}>
+                              {referenceReady ? "Recalibrar referencia de este control" : "Calibrar con baldosa verificada"}
+                            </button>
                             <button
                               type="button"
                               className={`capture-tile ${
                                 recording
                                   ? "recording"
                                   : tapCapture
-                                    ? tapCapture.clipping
+                                    ? tapCapture.comparison === "DIFFERENT"
                                       ? "warn"
                                       : "done"
                                     : ""
                               }`}
-                              onClick={onRecordTap}
+                              onClick={() => onRecordTap(false)}
                               disabled={recording}
                             >
                               <span className="capture-tile-icon" aria-hidden="true">
@@ -429,7 +436,7 @@ export function InspectorWorkspace({
                                 <span className="capture-tile-sub" aria-live="polite">
                                   {tapCapture
                                     ? tapCapture.message
-                                    : "Golpea 3 veces el paño con el celular cerca."}
+                                    : "Mantén el celular cerca y usa la herramienta para golpear."}
                                 </span>
                               </span>
                             </button>

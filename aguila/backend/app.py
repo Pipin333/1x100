@@ -49,6 +49,7 @@ from aguila.domain.loaders import (
 )
 from aguila.domain.models import (
     AcousticClassification,
+    LocalComparison,
     ContractsConfig,
     ControlAttempt,
     ControlInstance,
@@ -455,6 +456,8 @@ def create_app(
         captured_at_local: str = Form(default=""),
         physical_confirmed: bool = Form(default=False),
         acoustic_classification: AcousticClassification | None = Form(default=None),
+        local_comparison: LocalComparison | None = Form(default=None),
+        reference_id: str = Form(default="", max_length=100),
         exception_authorized_by: str = Form(default=""),
         observation_id: str = Form(default=""),
         audio: UploadFile | None = File(default=None),
@@ -480,6 +483,13 @@ def create_app(
         audio_bytes = await audio.read() if audio is not None else b""
         photo_bytes = await photo.read() if photo is not None else b""
 
+        if local_comparison:
+            needs_reference = local_comparison != "NO_REFERENCE"
+            if not audio_bytes or needs_reference != bool(reference_id) or "AUDIO_TAP" not in inst.required_evidence:
+                raise HTTPException(422, "Comparación sin evidencia o referencia incompatible.")
+        elif reference_id:
+            raise HTTPException(422, "Referencia sin comparación.")
+
         hasher = hashlib.sha256()
         meta_canon = json.dumps(
             {
@@ -498,6 +508,8 @@ def create_app(
             ensure_ascii=False,
         )
         hasher.update(meta_canon.encode("utf-8"))
+        if local_comparison:
+            hasher.update(json.dumps([local_comparison, reference_id]).encode())
         hasher.update(audio_bytes)
         hasher.update(photo_bytes)
         content_sha256 = hasher.hexdigest()
@@ -529,7 +541,13 @@ def create_app(
             try:
                 tap_res = analyze_ceramic_tap_wav(audio_bytes)
                 acoustic_result_dict = tap_res.model_dump()
-                detected_acoustic = detected_acoustic or tap_res.classification
+                if local_comparison:
+                    # El perfil local y la regla histórica miden cosas distintas.
+                    detected_acoustic = None
+                    ai_indication["local_comparison"] = local_comparison
+                    ai_indication["reference_id"] = reference_id or None
+                else:
+                    detected_acoustic = detected_acoustic or tap_res.classification
                 ai_indication["acoustic"] = acoustic_result_dict
                 inst_hash = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:10]
                 inst_slug = f"{re.sub(r'[^A-Za-z0-9_-]', '_', instance_id)[:40]}_{inst_hash}"
@@ -707,6 +725,8 @@ def create_app(
                     recommended_action=step.remediation_template,
                     evidence_before_url=evidence_urls.get("PHOTO") or evidence_urls.get("AUDIO_TAP", ""),
                     acoustic_classification=detected_acoustic,
+                    local_comparison=local_comparison,
+                    reference_id=reference_id or None,
                     inspector_note=inspector_text.strip(),
                     created_at=captured_ts,
                     delivery_status=delivery_status,
@@ -822,6 +842,8 @@ def create_app(
                 "evidence_pending": o.evidence_pending,
                 "inspector_text": o.inspector_note or o.summary,
                 "ai_indication": o.acoustic_classification,
+                "local_comparison": o.local_comparison,
+                "reference_id": o.reference_id,
                 "evidence_before_url": o.evidence_before_url,
                 "evidence_after_url": o.evidence_after_url,
                 "contract_verified": o.contract_match_verified,

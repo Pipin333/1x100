@@ -370,3 +370,22 @@ def test_r3_two_distinct_wavs_no_collision_and_finding_without_text(tmp_path: Pa
         assert url_1 != url_2
         assert client.get(url_1).status_code == 200
         assert client.get(url_2).status_code == 200
+
+def test_phone_comparison_is_advisory_and_replayed(tmp_path: Path) -> None:
+    with TestClient(_make_app(tmp_path)) as client:
+        path = "/api/v1/sessions"
+        snap = client.post(path, json={"session_id": "ses_sample", "unit_id": "402",
+                                      "room_codes": ["BANO_PRINCIPAL"]}).json()
+        inst = snap["controls"][0]["instance_id"]
+        route = f"{path}/ses_sample/controls/{inst}/evaluate"
+        data = {"op_id": "op_sample", "outcome": "OBSERVED", "inspector_text": "Verificar",
+                "local_comparison": "DIFFERENT", "reference_id": "ref_123"}
+        files = {"audio": ("sample.wav", _wav_pcm16(), "audio/wav")}
+        first = client.post(route, data=data, files=files).json()["observation"]
+        assert first["local_comparison"] == "DIFFERENT"
+        assert first["review_status"] == "PENDING_REVIEW"
+        assert first["acoustic_classification"] is None
+        assert client.post(route, data=data, files=files).status_code == 200
+        assert client.post(route, data={**data, "reference_id": "ref_456"}, files=files).status_code == 409
+        report = client.post(path+"/ses_sample/reports", json={}).json()
+        assert report["findings"][0]["reference_id"] == "ref_123"
