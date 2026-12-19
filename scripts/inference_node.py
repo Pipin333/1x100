@@ -54,6 +54,24 @@ def _get_whisper() -> Any:
     return _whisper_model
 
 
+def _decode_audio_16k(path: Path) -> Any:
+    """Decodifica WebM/MP4/WAV a PCM float32 mono 16 kHz compatible con PyAV >= 16."""
+    import av  # type: ignore[import-not-found]
+    import numpy as np  # type: ignore[import-not-found]
+
+    resampler = av.AudioResampler(format="fltp", layout="mono", rate=16000)
+    chunks: list[Any] = []
+    with av.open(str(path), mode="r") as container:
+        for frame in container.decode(audio=0):
+            for out_frame in resampler.resample(frame):
+                chunks.append(out_frame.to_ndarray().reshape(-1))
+        for out_frame in resampler.resample(None):
+            chunks.append(out_frame.to_ndarray().reshape(-1))
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(chunks).astype(np.float32, copy=False)
+
+
 class ChatRequest(BaseModel):
     model: str = "gemma4:e2b"
     messages: list[dict[str, str]]
@@ -108,10 +126,13 @@ async def transcribe(
 
     try:
         global _whisper_model, _whisper_active_device
+        audio_16k = _decode_audio_16k(tmp_path)
+        if len(audio_16k) == 0:
+            return {"text": ""}
         model = _get_whisper()
         try:
             segments, _ = model.transcribe(
-                str(tmp_path),
+                audio_16k,
                 language="es",
                 vad_filter=True,
             )
@@ -122,7 +143,7 @@ async def transcribe(
             _whisper_model = _load_whisper("cpu", "int8")
             _whisper_active_device = "cpu"
             segments, _ = _whisper_model.transcribe(
-                str(tmp_path),
+                audio_16k,
                 language="es",
                 vad_filter=True,
             )
