@@ -197,6 +197,7 @@ class ScheduledTask(BaseModel):
 
 class ScheduleSummary(BaseModel):
     zona_horaria: str
+    calendario: Literal["JORNADA_OBRA", "DEMO_TODOS_HABILES"] = "JORNADA_OBRA"
     inicio: str
     termino: str
     horas_trabajo: float
@@ -309,10 +310,20 @@ def _iso(moment: datetime) -> str:
 class RemediationPlanner:
     """Arma opciones y planes deterministas desde los playbooks."""
 
-    def __init__(self, config: PlaybooksConfig) -> None:
+    def __init__(self, config: PlaybooksConfig, *, demo_dias_habiles: bool = False) -> None:
+        """``demo_dias_habiles``: solo para la demo, todos los días cuentan como hábiles
+        (horario del lunes), así un hallazgo de fin de semana se programa igual que uno
+        de día hábil. En obra real queda en False y rige la jornada del YAML."""
         self.config = config
         self.tz = resolve_timezone(config.zona_horaria)
-        self.calendar = WorkCalendar(config.jornada, self.tz)
+        self.demo_dias_habiles = demo_dias_habiles
+        windows = config.jornada
+        if demo_dias_habiles:
+            weekday = [w for w in config.jornada if w.dia == 0] or config.jornada[:1]
+            windows = [
+                WorkWindow(dia=d, inicio=w.inicio, fin=w.fin) for d in range(7) for w in weekday
+            ]
+        self.calendar = WorkCalendar(windows, self.tz)
 
     # Opciones -----------------------------------------------------------
 
@@ -598,6 +609,7 @@ class RemediationPlanner:
                 )
         return ScheduleSummary(
             zona_horaria=self.config.zona_horaria,
+            calendario="DEMO_TODOS_HABILES" if self.demo_dias_habiles else "JORNADA_OBRA",
             inicio=_iso(first_start or start),
             termino=_iso(finish),
             horas_trabajo=round(work_hours, 2),

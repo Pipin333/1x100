@@ -36,7 +36,9 @@ API:
 
 **Cobertura:** playbooks detallados para `CERAMICA_ADHERENCIA` (3 opciones: reposición puntual, inyección de resina, recambio del paño), `SELLO_SILICONA_TINA` (2) y `BANO_ACCESIBLE` (2, barra de apoyo fuera de medida; se activa cuando entre el cruce normativo del PR 21). Cualquier otro paso recibe 2 opciones genéricas desde su `remediation_template` (reparación según protocolo o visita de especialista), marcadas como plantilla.
 
-Probar: `python scripts/demo_bano.py` (paso 3b). En fin de semana ninguna opción alcanza el plazo de 48 h porque la jornada no corre el domingo: el agente lo advierte y recomienda pedir ampliación. Un día hábil por la mañana, la reposición puntual entra en plazo.
+Probar: `python scripts/demo_bano.py` (paso 3b).
+
+**Días hábiles en la demo:** en modo desarrollo (`AGUILA_ENV=development`) todos los días cuentan como hábiles con el horario del lunes, para que un hallazgo registrado en fin de semana se programe igual que uno de día hábil. Se desactiva con `AGUILA_DEMO_DIAS_HABILES=false`. En un despliegue real rige la jornada del YAML (lunes a viernes 8–17, sábado 8–13) y el plan indica `calendario: JORNADA_OBRA`.
 
 ## Roadmap (visión completa)
 

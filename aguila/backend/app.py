@@ -242,7 +242,12 @@ def create_app(
     normative_catalog = NormativeCatalog.from_migrations_dir(Path("supabase/migrations"))
     agent_service = ConversationalAgentService(catalog=normative_catalog)
     remediation_service = RemediationAgentService(
-        RemediationPlanner(load_playbooks(cfg.playbooks_path))
+        RemediationPlanner(
+            load_playbooks(cfg.playbooks_path),
+            # Demo: fines de semana cuentan como día hábil. Despliegue real: jornada del YAML.
+            demo_dias_habiles=cfg.development
+            and os.getenv("AGUILA_DEMO_DIAS_HABILES", "true").lower() == "true",
+        )
     )
     hub = _WebSocketHub()
 

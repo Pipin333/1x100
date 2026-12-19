@@ -82,6 +82,21 @@ def test_when_nothing_fits_sla_recommends_preferred_and_asks_extension() -> None
     assert "ampliación" in proposal.motivo_recomendacion
 
 
+def test_demo_mode_treats_weekend_as_working_day() -> None:
+    cfg = load_playbooks(Path("config/remediation_playbooks.yaml"))
+    demo = RemediationPlanner(cfg, demo_dias_habiles=True)
+    proposal = demo.propose_options(_obs(created=SATURDAY_2PM), None, SATURDAY_2PM)
+    by_id = {o.option_id: o for o in proposal.opciones}
+    assert proposal.recomendacion_id == "REPOSICION_PUNTUAL"
+    assert by_id["REPOSICION_PUNTUAL"].resumen.cumple_plazo_contractual is True
+    plan = demo.build_plan(_obs(created=SATURDAY_2PM), None, "REPOSICION_PUNTUAL", SATURDAY_2PM)
+    assert plan.programacion.calendario == "DEMO_TODOS_HABILES"
+    # El trabajo arranca el mismo sábado, sin esperar al lunes.
+    assert plan.programacion.inicio.startswith("2026-12-19T14:00")
+    # La jornada real del YAML no cambia.
+    assert _planner().build_plan(_obs(), None, "REPOSICION_PUNTUAL", SATURDAY_2PM).programacion.calendario == "JORNADA_OBRA"
+
+
 def test_plan_has_resources_budget_and_schedule() -> None:
     plan = _planner().build_plan(_obs(), None, "REPOSICION_PUNTUAL", TUESDAY_9AM)
     assert plan.recursos.humanos and plan.recursos.tecnicos and plan.recursos.infraestructura
