@@ -22,7 +22,8 @@ from aguila.backend.normativa import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MIGRACIONES = REPO_ROOT / "supabase/migrations"
 MIGRACION = MIGRACIONES / "20261219015400_normativa_oguc_borrador.sql"
-MIGRACIONES_NORMATIVA = sorted(MIGRACIONES.glob("*_normativa_oguc_*.sql"))
+# Todas las fuentes del catálogo (OGUC, RIC, RIDAA...) comparten el esquema normativa.
+MIGRACIONES_NORMATIVA = sorted(MIGRACIONES.glob("*_normativa_*.sql"))
 
 
 class _FakeCursor:
@@ -79,11 +80,12 @@ def test_migraciones_posteriores_solo_agregan_borradores(migracion: Path):
     assert not re.search(r"\b(UPDATE|DELETE|DROP|ALTER|TRUNCATE)\b", sql, re.IGNORECASE)
     insert = sql.split("INSERT INTO normativa.reglas", 1)[1].split("ON CONFLICT", 1)[0]
     assert "'validada'" not in insert
-    # La vista operativa base solo se define en la 001; las nuevas vistas dependen de ella.
+    # La vista operativa base solo se define en la 001; las vistas nuevas, si las hay,
+    # dependen de ella. Una migración que solo agrega reglas no necesita vistas.
     assert "VIEW normativa.reglas_operativas" not in sql
     vistas = re.findall(r"CREATE OR REPLACE VIEW (normativa\.\w+)", sql)
-    assert vistas
-    assert sql.count("normativa.reglas_operativas") >= len(vistas)
+    if vistas:
+        assert sql.count("normativa.reglas_operativas") >= len(vistas)
 
 
 def test_modo_operativo_usa_solo_vista_validada_y_parametros():
