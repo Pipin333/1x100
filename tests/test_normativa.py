@@ -147,13 +147,15 @@ def test_endpoint_no_expone_escritura():
 
 
 @pytest.mark.skipif(
-    not os.getenv("AGUILA_NORMATIVA_TEST_DSN"),
+    not (os.getenv("AGUILA_NORMATIVA_TEST_DSN") or os.getenv("AGUILA_TEST_POSTGRES_DSN")),
     reason="Requiere Postgres con la migración aplicada (AGUILA_NORMATIVA_TEST_DSN).",
 )
-def test_integracion_postgres():
+def test_integracion_postgres(request):
     from aguila.backend.normativa import _connect_read_only
 
-    conn = _connect_read_only(os.environ["AGUILA_NORMATIVA_TEST_DSN"])
+    dsn = (request.getfixturevalue("postgres_database") if os.getenv("AGUILA_TEST_POSTGRES_DSN")
+           else os.environ["AGUILA_NORMATIVA_TEST_DSN"])
+    conn = _connect_read_only(dsn)
     try:
         demo = consultar_reglas(conn, ["bano_accesible", "lavamanos", "inodoro"], "demo")
         assert {r["id"] for r in demo["reglas"]} >= {"OGUC-A13", "OGUC-A15", "OGUC-A17"}

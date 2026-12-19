@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -94,10 +94,14 @@ class AppSettings:
     seed_on_startup: bool = True
     development: bool = False
     site_id: str = DEFAULT_SITE_ID
+    db_engine: str = "sqlite"
+    database_url: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls) -> "AppSettings":
         return cls(
+            db_engine=os.getenv("AGUILA_DB_ENGINE", "sqlite").strip().lower(),
+            database_url=os.getenv("AGUILA_DATABASE_URL", ""),
             db_path=Path(os.getenv("AGUILA_DB_PATH", "data/aguila_v2.db")),
             evidence_dir=Path(os.getenv("AGUILA_EVIDENCE_DIR", "data/evidence")),
             protocols_path=Path(
@@ -189,7 +193,10 @@ def create_app(
             protocols = protocols.model_copy(update={"site_assignments": {
                 k: a for k, a in protocols.site_assignments.items() if a.site_id == cfg.site_id
             }})
-    storage = AguilaV2Storage(db_path)
+    storage = AguilaV2Storage(
+        db_path, engine=cfg.db_engine, dsn=cfg.database_url,
+        scope=("demo:" if cfg.development else "site:") + cfg.site_id,
+    )
     vault = EvidenceVault(evidence_dir, max_bytes=max_snapshot)
 
     if protocols is not None:
