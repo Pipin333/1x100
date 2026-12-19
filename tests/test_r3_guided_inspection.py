@@ -294,7 +294,7 @@ def test_r3_missing_manager_missing_contract_and_human_review_rbac(tmp_path: Pat
             data={"closure_note": "Sello reaplicado."},
             files={"photo": ("after.jpg", sharp, "image/jpeg")},
         )
-        assert c_resp.status_code == 200
+        assert c_resp.status_code == 200, c_resp.text
         assert c_resp.json()["auto_closed"] is False
         assert c_resp.json()["observation"]["review_status"] == "CLOSURE_EVIDENCE_ATTACHED"
 

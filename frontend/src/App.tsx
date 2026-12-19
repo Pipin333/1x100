@@ -100,7 +100,10 @@ export default function App({
     [ops]
   );
 
+  const photoSequence = useRef(0);
+
   function resetCaptureDraft() {
+    photoSequence.current++;
     setTapCapture(null);
     setPhotoCheck(null);
     setInspectorText("");
@@ -237,6 +240,10 @@ export default function App({
             if (!r.ok) throw new Error(evaluation.agent_message || evaluation.detail || `HTTP ${r.status}`);
             if (evaluation.control?.control_state === "INCOMPLETE" && evaluation.agent_message) {
               reviewMessage = evaluation.agent_message;
+            } else if (evaluation.control?.control_state === "OBSERVED" && evaluation.visual_assessment) {
+              const visual = evaluation.visual_assessment;
+              const label = visual.source === "LIVE_VLM" ? "Revisión visual" : "Sin análisis visual";
+              reviewMessage ||= `Hallazgo registrado. ${label}: ${visual.summary}`;
             }
             const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
             if (resSnap.ok) {
@@ -681,6 +688,8 @@ export default function App({
   const currentKey = useRef(referenceKey);
   useEffect(() => {
     currentKey.current = referenceKey;
+    photoSequence.current++;
+    setPhotoCheck(null);
     setTapCapture(null);
     try {
       const saved = localStorage.getItem(referenceKey);
@@ -728,8 +737,15 @@ export default function App({
   async function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    const sequence = ++photoSequence.current;
+    setPhotoCheck(null);
+    e.target.value = "";
     try {
       const check = await processAndCheckPhoto(file);
+      if (sequence !== photoSequence.current) {
+        URL.revokeObjectURL(check.previewUrl);
+        return;
+      }
       setPhotoCheck(check);
       if (!check.isAcceptable) {
         setBanner({

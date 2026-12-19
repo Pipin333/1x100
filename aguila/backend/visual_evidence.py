@@ -22,6 +22,35 @@ class VisualReply(BaseModel):
 def unavailable(message: str) -> dict[str, Any]:
     return {"source": "NOT_EVALUATED", "status": "NOT_EVALUABLE", "summary": message, "rule_ids": []}
 
+def check_chat_photo(photo: bytes, limits: Any) -> bool:
+    from aguila.domain.evidence import evaluate_photo_quality
+
+    try:
+        with Image.open(io.BytesIO(photo)) as im:
+            if im.format != "JPEG" or im.width * im.height > 20_000_000:
+                return False
+        return evaluate_photo_quality(
+            photo, min_sharpness=limits.min_sharpness_laplacian,
+            min_brightness=limits.min_brightness, max_brightness=limits.max_brightness,
+        ).is_acceptable
+    except (ValueError, OSError, Image.DecompressionBombError):
+        return False
+
+
+def clean_image(photo: bytes) -> str:
+    """Normalize the same capture for both chat and evidence, without EXIF or GPS."""
+    with Image.open(io.BytesIO(photo)) as raw:
+        if raw.width * raw.height > 20_000_000:
+            raise ValueError("Imagen demasiado grande")
+        im = ImageOps.exif_transpose(raw).convert("RGB")
+        im.thumbnail((1280, 1280))
+        clean = Image.new("RGB", im.size)
+        clean.paste(im)
+        buf = io.BytesIO()
+        clean.save(buf, format="JPEG", quality=82)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 class VisualEvidenceService:
     def __init__(self) -> None:
         self.url = os.getenv("AGUILA_INFERENCE_URL", "").rstrip("/")
@@ -38,14 +67,7 @@ class VisualEvidenceService:
         if not rules:
             return unavailable("Sin reglas aplicables disponibles para el modelo; requiere revisión.")
         try:
-            # No enviar EXIF/GPS ni la identidad del inspector al nodo.
-            with Image.open(io.BytesIO(photo)) as raw:
-                im = ImageOps.exif_transpose(raw).convert("RGB")
-                im.thumbnail((1280, 1280))
-                clean = Image.new("RGB", im.size)
-                clean.paste(im)
-                buf = io.BytesIO()
-                clean.save(buf, format="JPEG", quality=82)
+            encoded = clean_image(photo)
             context = {
                 "control": step.title, "guia": step.voice_prompt,
                 "reglas_de_referencia": rules,
@@ -65,7 +87,7 @@ class VisualEvidenceService:
                 "messages": [
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": json.dumps(context, ensure_ascii=False),
-                     "images": [base64.b64encode(buf.getvalue()).decode("ascii")]},
+                     "images": [encoded]},
                 ],
                 "format": VisualReply.model_json_schema(), "think": False,
             }
@@ -80,5 +102,5 @@ class VisualEvidenceService:
             if reply.status == "VISIBLE_NO_FINDING" and set(reply.rule_ids) != allowed:
                 return unavailable("Respuesta sin cobertura de todas las reglas del control; requiere revisión.")
             return {"source": "LIVE_VLM", **reply.model_dump()}
-        except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError, ImportError):
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError, Image.DecompressionBombError, ImportError):
             return unavailable("Análisis visual no disponible o respuesta inválida; requiere revisión.")

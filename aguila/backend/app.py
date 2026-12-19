@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from aguila.backend.access import install_access
 
 from aguila.backend.agent import ConversationalAgentService
-from aguila.backend.visual_evidence import VisualEvidenceService, unavailable
+from aguila.backend.visual_evidence import VisualEvidenceService, check_chat_photo, clean_image, unavailable
 from aguila.domain.visual_policy import normative_blockers
 from aguila.backend.remediation_agent import RemediationAgentService
 from aguila.backend.notifier import (
@@ -796,6 +796,13 @@ def create_app(
         # La calidad técnica no es validez semántica ni cumplimiento.
         visual_assessment = None
         visual_blockers: list[str] = []
+        if outcome == "OBSERVED" and photo_bytes and not photo_rejected and visual_service.enabled:
+            # Advisory only. An unavailable model must never suppress the inspector's finding.
+            applicable = {r["rule_id"] for r in normative_results if r["outcome"] != "NO_APLICA"}
+            refs = [r for r in step_check_catalog(normative_checks_cfg, normative_catalog).get(inst.step_code, [])
+                    if r["rule_id"] in applicable]
+            visual_assessment = await visual_service.evaluate(photo_bytes, step, refs)
+            ai_indication["visual_assessment"] = visual_assessment
         if outcome == "CONFORMANT":
             visual_blockers.extend(normative_blockers(normative_results))
             if "PHOTO" in step.required_evidence:
@@ -1212,6 +1219,11 @@ def create_app(
             except Exception as exc:  # noqa: BLE001
                 raise HTTPException(status_code=422, detail=f"Foto inválida: {exc}") from exc
 
+        visual_assessment = None
+        if evidence_before_url and visual_service.enabled:
+            refs = step_check_catalog(normative_checks_cfg, normative_catalog).get(step_code, [])
+            visual_assessment = await visual_service.evaluate(raw_photo, step, refs)
+
         evaluation = vlm_analyzer.evaluate_finding(
             step=step,
             inspector_note=inspector_note,
@@ -1271,6 +1283,7 @@ def create_app(
                 "recipient_warning": None if assignment else "Falta asignar encargado",
                 "photo_quality": photo_quality.model_dump() if photo_quality else None,
                 "vlm_evaluation": evaluation.model_dump(),
+                "visual_assessment": visual_assessment,
                 "observation": stored.model_dump(),
             },
         )
@@ -1312,7 +1325,9 @@ def create_app(
             )
             # Una foto rechazada no ocupa el nombre inmutable de la evidencia.
             # Cada foto aceptada conserva su propia identidad y permite nuevas verificaciones.
-            saved = vault.save_jpeg(f"{observation_id[:70]}_after_{hashlib.sha256(raw_photo).hexdigest()[:12]}", raw_photo) if quality.is_acceptable else None
+            # Keep the temporary path short even with long Windows profile paths.
+            key = hashlib.sha256(observation_id.encode() + b"\0" + raw_photo).hexdigest()[:32]
+            saved = vault.save_jpeg(f"after_{key}", raw_photo) if quality.is_acceptable else None
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=422, detail=f"Foto de cierre inválida: {exc}") from exc
 
@@ -1535,7 +1550,10 @@ def create_app(
 
     @app.get("/api/v1/agent/status")
     async def get_agent_status() -> dict[str, Any]:
-        return agent_service.status()
+        return {
+            **agent_service.status(),
+            "image_model": visual_service.model if visual_service.enabled and visual_service.url else None,
+        }
 
     @app.post("/api/v1/agent/turn")
     async def post_agent_turn(
@@ -1543,9 +1561,12 @@ def create_app(
         session_id: str = Form(default=""),
         instance_id: str = Form(default=""),
         photo_status: str = Form(default=""),
+        photo: UploadFile | None = File(default=None),
         tap_comparison: str = Form(default=""),
         audio: UploadFile | None = File(default=None),
     ) -> dict[str, Any]:
+        image = None
+        active = None
         state_summary: dict[str, Any] = {
             "photo_status": photo_status,
             "tap_comparison": tap_comparison,
@@ -1577,6 +1598,18 @@ def create_app(
                             "tolerance_ref": active.tolerance_ref,
                         }
                     )
+        if photo is not None:
+            if not instance_id or active is None or active.instance_id != instance_id:
+                raise HTTPException(422, "La foto requiere el control exacto de la visita.")
+            if not (visual_service.enabled and visual_service.model and visual_service.url):
+                raise HTTPException(503, "Visión no habilitada. No se envió la foto al modelo.")
+            raw = await photo.read(153601)
+            if len(raw) > 153600:
+                raise HTTPException(413, "La foto supera 150 KiB.")
+            if not check_chat_photo(raw, _require_protocols().globals):
+                raise HTTPException(422, "Foto insuficiente. Repite la captura con buena luz y enfoque.")
+            image = clean_image(raw)
+            state_summary["photo_status"] = "ATTACHED"
         audio_bytes = await audio.read() if audio is not None else None
         filename = (audio.filename or "voice.webm") if audio is not None else "voice.webm"
         result = await agent_service.handle_turn(
@@ -1584,7 +1617,15 @@ def create_app(
             audio_bytes=audio_bytes,
             audio_filename=filename,
             state_summary=state_summary,
+            image=image,
+            image_model=visual_service.model if image else None,
         )
+        if image and not result.image_model:
+            # Never interpret a failed photo question as a command to mutate the visit.
+            return result.model_copy(update={
+                "speech_reply": "No se pudo analizar la foto. Reintenta o continúa la revisión manual.",
+                "action": "NONE", "args": {}, "requires_confirmation": False,
+            }).model_dump()
         return result.model_dump()
 
     @app.post("/api/v1/reports/reception")

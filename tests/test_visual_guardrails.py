@@ -138,3 +138,97 @@ def test_user_finding_with_bad_photo_keeps_record_pending(tmp_path, monkeypatch)
     assert r.json()["observation"]["evidence_pending"]
     assert r.json()["control"]["control_state"] == "INCOMPLETE"
     assert "PHOTO" not in r.json()["control"]["provided_evidence"]
+
+
+def test_chat_photo_through_node_and_voice(tmp_path, monkeypatch):
+    """Only the final Ollama and Whisper calls are simulated."""
+    import base64
+    from scripts import inference_node
+
+    monkeypatch.setattr(inference_node, "NODE_TOKEN", "")
+    monkeypatch.setattr(inference_node, "OLLAMA_URL", "http://ollama-test")
+    original = httpx.AsyncClient
+    received = []
+
+    async def transport(request):
+        if request.url.path == "/transcribe":
+            return httpx.Response(200, json={"text": "¿Qué ves en la foto?"})
+        body = json.loads(request.content)
+        if request.url.host == "fake-node":
+            assert request.url.path == "/chat"
+            async with original(transport=httpx.ASGITransport(app=inference_node.app),
+                                base_url="http://node") as node:
+                return await node.post("/chat", json=body)
+        assert request.url.path == "/api/chat"
+        received.append(body)
+        if len(received) == 3:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"message": {"content": json.dumps({
+            "speech_reply": "Se aprecia una cuadrícula.", "action": "MARK_CONFORMANT",
+        })}})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(transport)))
+    client = _client(tmp_path, monkeypatch, remote=True)
+    url = _control(client, "SELLO_SILICONA_TINA")
+    form = {"session_id": "ses_guard_test", "instance_id": url.split("/")[-2]}
+    for i in range(3):
+        im = Image.open(io.BytesIO(_jpeg()))
+        exif = Image.Exif()
+        exif[270] = "private metadata"
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", exif=exif)
+        files = {"photo": ("foto.jpg", buf.getvalue(), "image/jpeg")}
+        if i == 1:
+            files["audio"] = ("audio.webm", b"test", "audio/webm")
+        data = form if i == 1 else {**form, "transcript_text": "¿Qué ves en la foto?"}
+        result = client.post("/api/v1/agent/turn", data=data, files=files)
+        assert result.status_code == 200, result.text
+        reply = result.json()
+        assert reply["action"] == "NONE" and not reply["requires_confirmation"]
+        if i == 2:
+            assert reply["image_model"] is None and "No se pudo" in reply["speech_reply"]
+        else:
+            assert reply["image_model"] == "team-selected-test-model"
+            assert reply["engine"] == "REMOTE_LLM"
+        payload = received[i]
+        assert payload["model"] == "team-selected-test-model"
+        message = payload["messages"][1]
+        assert json.loads(message["content"])["estado_inspeccion"]["step_code"] == "SELLO_SILICONA_TINA"
+        assert len(message["images"]) == 1
+        clean = Image.open(io.BytesIO(base64.b64decode(message["images"][0])))
+        assert not clean.getexif() and clean.size == im.size
+
+
+def test_chat_photo_guards(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch, remote=True)
+    url = _control(client, "SELLO_SILICONA_TINA")
+    form = {"session_id": "ses_guard_test", "instance_id": url.split("/")[-2], "transcript_text": "Foto"}
+
+    def send(photo, data):
+        return client.post("/api/v1/agent/turn", data=data, files={"photo": ("x.jpg", photo, "image/jpeg")})
+
+    assert send(_jpeg(), {**form, "instance_id": "incorrect"}).status_code == 422
+    assert send(_jpeg(flat=True), form).status_code == 422
+    assert send(b"bad", form).status_code == 422
+    assert send(b"x" * 153601, form).status_code == 413
+    client = _client(tmp_path, monkeypatch)
+    assert send(_jpeg(), form).status_code == 503
+
+
+def test_observed_photo_never_erases_human_finding(tmp_path, monkeypatch):
+    original = httpx.AsyncClient
+    calls = []
+
+    def handle(req):
+        calls.append(json.loads(req.content)["messages"][1]["images"])
+        return httpx.Response(503)
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle)))
+    client = _client(tmp_path, monkeypatch, remote=True)
+    url = _control(client, "SELLO_SILICONA_TINA")
+    r = client.post(url, data={"op_id": "op_observed_image", "outcome": "OBSERVED",
+                              "inspector_text": "Sello discontinuo."},
+                    files={"photo": ("sello.jpg", _jpeg(), "image/jpeg")})
+    assert r.status_code == 201 and len(calls) == 1
+    assert r.json()["visual_assessment"]["status"] == "NOT_EVALUABLE"
+    assert r.json()["observation"]["status"] == "OPEN"

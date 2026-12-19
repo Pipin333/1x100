@@ -1,7 +1,7 @@
 import { PlanImport } from "./PlanImport";
 import { NormativeCheckPanel } from "./NormativeCheckPanel";
 import type { InspectionPlan } from "../lib/planRooms";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -175,6 +175,8 @@ export function InspectorWorkspace({
   const [copilotSafetyNotice, setCopilotSafetyNotice] = useState<string | null>(null);
   const [copilotNormNotice, setCopilotNormNotice] = useState<string | null>(null);
   const [copilotResume, setCopilotResume] = useState<string | null>(null);
+  const [attachPhoto, setAttachPhoto] = useState(false);
+  const [imageModel, setImageModel] = useState<string | null>(null);
   const [copilotEngine, setCopilotEngine] = useState<string | null>(null);
   const [copilotTrace, setCopilotTrace] = useState<AgentTraceStep[]>([]);
   const [copilotLatencyMs, setCopilotLatencyMs] = useState<number | null>(null);
@@ -234,7 +236,24 @@ export function InspectorWorkspace({
     onInspectorTextChange(trimmed ? `${trimmed}. ${chip}` : chip);
   }
 
+  // A retake or a different control invalidates both delayed voice callbacks and replies.
+  const turnVersion = useMemo(() => Symbol(), [
+    session?.session.session_id, activeCtrl?.instance_id, photoCheck?.blob,
+  ]);
+  const captureVersion = useRef<symbol | null>(turnVersion);
+  useEffect(() => {
+    captureVersion.current = turnVersion;
+    setAttachPhoto(false);
+    setAsking(false);
+    clearCopilotTurn();
+    return () => {
+      captureVersion.current = null;
+      agentAbortRef.current?.abort();
+    };
+  }, [turnVersion]);
+
   function clearCopilotTurn() {
+    setImageModel(null);
     setPendingVoiceOutcome(null);
     setCopilotReply(null);
     setCopilotCitations([]);
@@ -265,6 +284,7 @@ export function InspectorWorkspace({
     requires_confirmation?: boolean;
     resume_prompt?: string | null;
     engine?: string;
+    image_model?: string | null;
     safety_notice?: string | null;
     aviso_normativo?: string | null;
     reasoning_steps?: AgentTraceStep[];
@@ -276,6 +296,7 @@ export function InspectorWorkspace({
     setCopilotNormNotice(data.aviso_normativo ?? null);
     setCopilotResume(data.resume_prompt ?? null);
     setCopilotEngine(data.engine ?? null);
+    setImageModel(data.image_model ?? null);
     setCopilotTrace(Array.isArray(data.reasoning_steps) ? data.reasoning_steps : []);
     setCopilotLatencyMs(typeof data.latency_ms === "number" ? data.latency_ms : null);
     onSpeakPrompt(data.speech_reply);
@@ -309,11 +330,18 @@ export function InspectorWorkspace({
   async function sendAgentTurn({
     text,
     audioBlob,
+    withPhoto = attachPhoto,
   }: {
     text?: string;
     audioBlob?: Blob;
+    withPhoto?: boolean;
   }): Promise<boolean> {
+    if (turnVersion !== captureVersion.current) return true;
     if (!session || !activeCtrl || !online) return false;
+    const capture = withPhoto && photoCheck?.isAcceptable ? photoCheck.blob : null;
+    setImageModel(null);
+    setCopilotEngine(null);
+    setCopilotReply(null);
     setAsking(true);
     setPendingVoiceOutcome(null);
     setCopilotTrace([]);
@@ -321,7 +349,7 @@ export function InspectorWorkspace({
     agentAbortRef.current?.abort();
     const controller = new AbortController();
     agentAbortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), 16000);
+    const timeoutId = window.setTimeout(() => controller.abort(), capture ? 52000 : 39000);
     try {
       const fd = new FormData();
       fd.append("session_id", session.session.session_id);
@@ -332,6 +360,7 @@ export function InspectorWorkspace({
       );
       fd.append("tap_comparison", tapCapture?.comparison ?? "NONE");
       if (text) fd.append("transcript_text", text);
+      if (capture) fd.append("photo", capture, "control.jpg");
       if (audioBlob) fd.append("audio", audioBlob, "voice.webm");
 
       const res = await fetch("/api/v1/agent/turn", {
@@ -339,22 +368,38 @@ export function InspectorWorkspace({
         body: fd,
         signal: controller.signal,
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const error = await res.json().catch(() => null);
+        throw new Error(typeof error?.detail === "string" ? error.detail : "");
+      }
       const data = await res.json();
+      if (controller.signal.aborted || controller !== agentAbortRef.current) return true;
+      if (capture && !data.image_model) {
+        setCopilotReply("Sin análisis visual. Reintenta o continúa con la inspección manual.");
+        return true;
+      }
       applyAgentResponse(data);
       return true;
-    } catch {
+    } catch (error) {
+      if (controller !== agentAbortRef.current || turnVersion !== captureVersion.current) return true;
+      if (capture) {
+        setCopilotReply(error instanceof Error && error.message && !controller.signal.aborted
+          ? "Sin análisis visual. " + error.message
+          : "Sin respuesta visual. Reintenta o revisa la foto manualmente.");
+        return true;
+      }
       return false;
     } finally {
       window.clearTimeout(timeoutId);
       if (agentAbortRef.current === controller) {
         agentAbortRef.current = null;
+        setAsking(false);
       }
-      setAsking(false);
     }
   }
 
   function runLocalVoiceRouter(transcript: string) {
+    setImageModel(null);
     if (!activeCtrl) return;
     const setOfflineTrace = (detail: string, status: "ok" | "warn" | "info" = "ok") => {
       setCopilotEngine("LOCAL_OFFLINE");
@@ -543,12 +588,12 @@ export function InspectorWorkspace({
     startSpeechRecognitionFallback();
   }
 
-  async function handleQuickNormQuery(query: string) {
+  async function handleQuickNormQuery(query: string, withPhoto = attachPhoto) {
     if (!activeCtrl) return;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
-    const ok = await sendAgentTurn({ text: query });
+    const ok = await sendAgentTurn({ text: query, withPhoto });
     if (!ok) {
       setCopilotReply(
         "Sin conexión para consultar el catálogo normativo ahora. Sigue la referencia CDT visible en la tarjeta."
@@ -1098,7 +1143,7 @@ export function InspectorWorkspace({
                               type="button"
                               className="norm-query-btn"
                               disabled={asking || !online}
-                              onClick={() => void handleQuickNormQuery(q)}
+                              onClick={() => void handleQuickNormQuery(q, false)}
                             >
                               <span className="norm-query-text">{q}</span>
                               <span className="norm-query-tag">
@@ -1108,6 +1153,25 @@ export function InspectorWorkspace({
                             </button>
                           ))}
                         </div>
+                        {photoCheck?.isAcceptable && (
+                          <>
+                            <button type="button" className="norm-query-btn"
+                              disabled={!online || asking || listening}
+                              onClick={() => void handleQuickNormQuery(
+                                "Describe qué se ve en la foto de este control, posibles anomalías y qué debo comprobar en terreno.", true
+                              )}>
+                              <Eye size={17} aria-hidden="true" /> Consultar foto con Gemma
+                            </button>
+                            <label>
+                              <input type="checkbox" checked={attachPhoto} disabled={asking || listening || !online}
+                                onChange={(e) => setAttachPhoto(e.target.checked)} />
+                              Adjuntar esta foto a mis preguntas por voz o texto
+                            </label>
+                            <small>{online
+                              ? "La consulta visual envía la foto al modelo y solo ofrece orientación."
+                              : "Sin conexión. La consulta visual requiere red."}</small>
+                          </>
+                        )}
                         <button
                           type="button"
                           className={`ptt-btn ${listening ? "listening" : ""}`}
@@ -1181,8 +1245,9 @@ export function InspectorWorkspace({
                             <p style={{ margin: 0 }}>{copilotReply}</p>
                             {copilotEngine && (
                               <span className="copilot-engine-tag">
-                                {copilotEngine === "REMOTE_LLM"
-                                  ? "Motor GPU (faena)"
+                                {imageModel ? `Respuesta con foto · ${imageModel}`
+                                  : copilotEngine === "REMOTE_LLM"
+                                  ? "Respuesta remota sin foto"
                                   : copilotEngine === "LOCAL_OFFLINE"
                                     ? "Router local sin conexión"
                                     : "Catálogo local determinista"}
