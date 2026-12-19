@@ -1,5 +1,5 @@
 protocol_version: "1.0.0"
-project_name: "Edificio Los Castaños — Recepción y Terminaciones"
+project_name: "Condominio Parque Los Boldos (ficticio, Hack 2026 CChC) — Recepción y Terminaciones"
 
 globals:
   max_snapshot_bytes: 153600
@@ -10,9 +10,11 @@ globals:
   notified_channel_default: "Bandeja_Encargado_Obra"
 
 site_assignments:
+  # El id se mantiene por compatibilidad con datos y pruebas; la obra de la demo es
+  # el proyecto B de la Hack 2026 CChC (ver config/obra_demo.yaml).
   OBRA-LOS-CASTANOS:
     site_id: "OBRA-LOS-CASTANOS"
-    site_name: "Edificio Los Castaños"
+    site_name: "Condominio Parque Los Boldos"
     manager_name: "Rodrigo Morales (Jefe de Terreno)"
     manager_channel: "Bandeja_Encargado_LosCastanos"
 

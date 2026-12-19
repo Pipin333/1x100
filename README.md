@@ -1,8 +1,10 @@
 # Águila — Copiloto de Inspección de Obra (Equipo 1X100 · Hack 2026 CChC)
 
+**[Águila · Material vigente del equipo](docs/entrega/README.md)** · Presentación, manual, demo y finanzas. Consultar antes de actualizar el pitch o preparar la entrega.
+
 > **Demo en vivo 24/7:** **https://aguila.feliperiquel.me** *(Landing `/` · App `/app`)*  
 > **Track:** 2 — Agentes para la obra · **Equipo 1X100:** Felipe Riquelme (Líder), Alexander Colque, Rodolfo Recabarren  
-> **Plan Maestro, Finanzas y Pitch:** [`docs/negocio/`](docs/negocio/) · [`docs/HANDOFF.md`](docs/HANDOFF.md)
+> **Antecedentes y versiones anteriores:** [`docs/negocio/`](docs/negocio/) · [`docs/HANDOFF.md`](docs/HANDOFF.md)
 
 ## Qué problema resuelve y para quién
 
@@ -61,7 +63,7 @@ La variable `AGUILA_FRONTEND_DIST` indica dónde sirve FastAPI la compilación (
 
 El PDF original nunca se transmite al backend. Se conserva la referencia a su contenido, no una copia documental. La extracción usa rótulos y puede omitir abreviaturas o incluir referencias de una leyenda. Cierra el alcance solo después de contrastarlo con el original. Salir antes de confirmar descarta el borrador.
 
-Para probar, abre `data/demo/planos/Plano_demo_Aguila_A101.pdf`, identifica la unidad 405, indica revisión C y excluye la terraza sin protocolo. Se generan ocho controles para cinco recintos. Ejecuta desde `frontend` con Node 24 `node --experimental-strip-types --test *.test.mjs`.
+Para probar, abre `data/demo/planos/Plano_demo_Aguila_A101.pdf`, usa la unidad `DEPTO-302`, indica revisión C y excluye la terraza sin protocolo. Se generan ocho controles para cinco recintos. Ejecuta desde `frontend` con Node 24 `node --experimental-strip-types --test *.test.mjs`.
 
 ## Recorrido y entrega
 

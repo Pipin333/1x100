@@ -1,0 +1,284 @@
+# Obra de la demo: generado por scripts/importar_obra_hackathon.py desde los Excel
+# de la Hack 2026 CChC. DATOS FICTICIOS: no editar a mano, regenerar.
+obra_version: 1.0.0
+ficticio: true
+fuente: 'Paquete de documentos tipo de la Hack 2026 CChC (FICTICIO, no válido para construcción): 01_Presupuesto
+  y 02_Carta_Gantt del proyecto B.'
+obra_id: LOS-BOLDOS
+nombre: Condominio Parque Los Boldos
+ubicacion: San Pedro de la Paz, Región del Biobío
+uf_clp: 41000
+total_con_iva_uf: 26001.0
+inicio_obra: '2027-04-05'
+fecha_corte: '2027-10-29'
+spi_corte: 0.88
+pisos:
+- 1
+- 2
+- 3
+unidades:
+- DEPTO-101
+- DEPTO-102
+- DEPTO-103
+- DEPTO-104
+- DEPTO-201
+- DEPTO-202
+- DEPTO-203
+- DEPTO-204
+- DEPTO-301
+- DEPTO-302
+- DEPTO-303
+- DEPTO-304
+cruce_pasos:
+  CERAMICA_ADHERENCIA:
+    actividad: 5
+    partida: '4.4'
+  SELLO_SILICONA_TINA:
+    actividad: 4
+    partida: '4.15'
+  PENDIENTE_DESAGUE:
+    actividad: 5
+    partida: '4.4'
+cruce_especialidades:
+  REVESTIMIENTOS:
+    actividad: 3
+    partida: '4.7'
+  GASFITERIA_SELLOS:
+    actividad: 4
+    partida: '4.15'
+  ELECTRICIDAD:
+    actividad: 4
+    partida: '6.1'
+  MUEBLES_TERMINACIONES:
+    actividad: 4
+    partida: '4.13'
+  TERMINACIONES_GENERALES:
+    actividad: 3
+    partida: '4.8'
+partidas:
+  '4.4':
+    descripcion: Porcelanato 60x60 en zonas húmedas
+    unidad: m2
+    cantidad: 206.88
+    pu_uf: 1.365
+    total_uf: 282.4
+  '4.6':
+    descripcion: Porcelanato en pasillos y hall de acceso
+    unidad: m2
+    cantidad: 135.0
+    pu_uf: 1.365
+    total_uf: 184.3
+  '4.7':
+    descripcion: Revestimiento cerámico muros de baños h=2,0 m
+    unidad: m2
+    cantidad: 446.28
+    pu_uf: 1.131
+    total_uf: 504.7
+  '4.8':
+    descripcion: Pintura interior muros (esmalte al agua)
+    unidad: m2
+    cantidad: 2707.2
+    pu_uf: 0.211
+    total_uf: 571.2
+  '4.10':
+    descripcion: Ventanas PVC termopanel con quincallería
+    unidad: m2
+    cantidad: 131.62
+    pu_uf: 5.304
+    total_uf: 698.1
+  '4.12':
+    descripcion: Puertas interiores (MDF, marco y quincallería)
+    unidad: un
+    cantidad: 54.0
+    pu_uf: 3.744
+    total_uf: 202.2
+  '4.13':
+    descripcion: Muebles de cocina (base + mural, cubierta cuarzo)
+    unidad: ml
+    cantidad: 36.0
+    pu_uf: 7.8
+    total_uf: 280.8
+  '4.15':
+    descripcion: Artefactos sanitarios y grifería (set por baño)
+    unidad: un
+    cantidad: 24.0
+    pu_uf: 11.7
+    total_uf: 280.8
+  '6.1':
+    descripcion: Instalación eléctrica interior por departamento (tablero, circuitos, artefactos)
+    unidad: un
+    cantidad: 12.0
+    pu_uf: 52.2
+    total_uf: 626.4
+actividades:
+- edt: 4.1.1
+  nombre: Tabiquería y shafts piso 1
+  inicio: '2027-07-23'
+  fin: '2027-08-12'
+  holgura_dh: 6
+  critica: false
+  piso: 1
+  duracion_dh: 15
+  avance_plan_pct: 100
+  avance_real_pct: 80
+- edt: 4.1.2
+  nombre: Instalaciones embutidas (sanitarias, eléctricas, gas) piso 1
+  inicio: '2027-08-09'
+  fin: '2027-08-20'
+  holgura_dh: 63
+  critica: false
+  piso: 1
+  duracion_dh: 10
+  avance_plan_pct: 100
+  avance_real_pct: 83
+- edt: 4.1.3
+  nombre: Cielos, revestimientos y pinturas piso 1
+  inicio: '2027-08-23'
+  fin: '2027-09-07'
+  holgura_dh: 63
+  critica: false
+  piso: 1
+  duracion_dh: 12
+  avance_plan_pct: 100
+  avance_real_pct: 73
+- edt: 4.1.4
+  nombre: Ventanas, puertas, muebles y artefactos piso 1
+  inicio: '2027-09-06'
+  fin: '2027-09-16'
+  holgura_dh: 63
+  critica: false
+  piso: 1
+  duracion_dh: 9
+  avance_plan_pct: 100
+  avance_real_pct: 78
+- edt: 4.1.5
+  nombre: Pisos, quincallería y aseo piso 1
+  inicio: '2027-09-20'
+  fin: '2027-10-01'
+  holgura_dh: 63
+  critica: false
+  piso: 1
+  duracion_dh: 10
+  avance_plan_pct: 100
+  avance_real_pct: 70
+- edt: 4.2.1
+  nombre: Tabiquería y shafts piso 2
+  inicio: '2027-08-12'
+  fin: '2027-09-01'
+  holgura_dh: 0
+  critica: true
+  piso: 2
+  duracion_dh: 15
+  avance_plan_pct: 100
+  avance_real_pct: 74
+- edt: 4.2.2
+  nombre: Instalaciones embutidas (sanitarias, eléctricas, gas) piso 2
+  inicio: '2027-08-27'
+  fin: '2027-09-09'
+  holgura_dh: 8
+  critica: false
+  piso: 2
+  duracion_dh: 10
+  avance_plan_pct: 100
+  avance_real_pct: 71
+- edt: 4.2.3
+  nombre: Cielos, revestimientos y pinturas piso 2
+  inicio: '2027-09-10'
+  fin: '2027-09-28'
+  holgura_dh: 8
+  critica: false
+  piso: 2
+  duracion_dh: 12
+  avance_plan_pct: 100
+  avance_real_pct: 79
+- edt: 4.2.4
+  nombre: Ventanas, puertas, muebles y artefactos piso 2
+  inicio: '2027-09-27'
+  fin: '2027-10-07'
+  holgura_dh: 8
+  critica: false
+  piso: 2
+  duracion_dh: 9
+  avance_plan_pct: 100
+  avance_real_pct: 74
+- edt: 4.2.5
+  nombre: Pisos, quincallería y aseo piso 2
+  inicio: '2027-10-08'
+  fin: '2027-10-22'
+  holgura_dh: 8
+  critica: false
+  piso: 2
+  duracion_dh: 10
+  avance_plan_pct: 100
+  avance_real_pct: 81
+- edt: 4.3.1
+  nombre: Tabiquería y shafts piso 3
+  inicio: '2027-08-24'
+  fin: '2027-09-13'
+  holgura_dh: 0
+  critica: true
+  piso: 3
+  duracion_dh: 15
+  avance_plan_pct: 100
+  avance_real_pct: 81
+- edt: 4.3.2
+  nombre: Instalaciones embutidas (sanitarias, eléctricas, gas) piso 3
+  inicio: '2027-09-08'
+  fin: '2027-09-22'
+  holgura_dh: 0
+  critica: true
+  piso: 3
+  duracion_dh: 10
+  avance_plan_pct: 100
+  avance_real_pct: 79
+- edt: 4.3.3
+  nombre: Cielos, revestimientos y pinturas piso 3
+  inicio: '2027-09-23'
+  fin: '2027-10-08'
+  holgura_dh: 0
+  critica: true
+  piso: 3
+  duracion_dh: 12
+  avance_plan_pct: 100
+  avance_real_pct: 67
+- edt: 4.3.4
+  nombre: Ventanas, puertas, muebles y artefactos piso 3
+  inicio: '2027-10-07'
+  fin: '2027-10-20'
+  holgura_dh: 0
+  critica: true
+  piso: 3
+  duracion_dh: 9
+  avance_plan_pct: 100
+  avance_real_pct: 77
+- edt: 4.3.5
+  nombre: Pisos, quincallería y aseo piso 3
+  inicio: '2027-10-21'
+  fin: '2027-11-04'
+  holgura_dh: 0
+  critica: true
+  piso: 3
+  duracion_dh: 10
+  avance_plan_pct: 70
+  avance_real_pct: 56
+hitos:
+- edt: '9.1'
+  nombre: Recepción interna y levantamiento de observaciones (postventa)
+  inicio: '2027-11-05'
+  fin: '2027-11-18'
+  critica: true
+- edt: '9.2'
+  nombre: 'Certificados: TE1 SEC, sanitarios y gas TC6'
+  inicio: '2027-11-12'
+  fin: '2027-12-02'
+  critica: true
+- edt: '9.3'
+  nombre: Solicitud y obtención de Recepción Final DOM
+  inicio: '2027-12-03'
+  fin: '2027-12-31'
+  critica: true
+- edt: '9.4'
+  nombre: 'Hito: Recepción municipal / término de obra'
+  inicio: '2028-01-03'
+  fin: '2028-01-03'
+  critica: true

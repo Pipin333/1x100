@@ -1,5 +1,7 @@
 # AGENTS.md — Guía para personas y agentes de IA
 
+**[Águila · Material vigente del equipo](docs/entrega/README.md)** · Presentación, manual, demo y finanzas. Consultar antes de actualizar el pitch o preparar la entrega.
+
 Este archivo aplica a todo el equipo 1X100 y a cualquier agente (Claude, Codex, Copilot, etc.) que trabaje en este repositorio.
 
 ## Regla de ramas (obligatoria)

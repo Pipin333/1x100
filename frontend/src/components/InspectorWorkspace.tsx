@@ -17,6 +17,7 @@ import {
   Eye,
   FileCheck2,
   FileText,
+  Keyboard,
   LayoutGrid,
   Loader2,
   Mic,
@@ -166,6 +167,7 @@ export function InspectorWorkspace({
     "CONFORMANT" | "OBSERVED" | null
   >(null);
   const [askText, setAskText] = useState("");
+  const [showAskInput, setShowAskInput] = useState(false);
   const [asking, setAsking] = useState(false);
   const [copilotCitations, setCopilotCitations] = useState<
     Array<{ rule_id: string; source: string; article: string; snippet: string; is_draft: boolean }>
@@ -242,6 +244,7 @@ export function InspectorWorkspace({
     setCopilotEngine(null);
     setCopilotTrace([]);
     setCopilotLatencyMs(null);
+    setShowAskInput(false);
   }
 
   function handleActionAndReset(
@@ -611,7 +614,7 @@ export function InspectorWorkspace({
                   id="inp-unit-id"
                   value={unitId}
                   onChange={(e) => onUnitIdChange(e.target.value)}
-                  placeholder="Ej. DEPTO-402"
+                  placeholder="Ej. DEPTO-302"
                 />
               </div>
 
@@ -785,9 +788,8 @@ export function InspectorWorkspace({
                       aria-label={`Control activo: ${activeCtrl.title}`}
                     >
                       <div className="task-meta-row">
-                        <span className="task-cat-badge">
-                          {renderCategoryIcon(catMeta.category)}
-                          {catMeta.label}
+                        <span className="task-meta-mono">
+                          {(activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)).toUpperCase()} · {String(currentStepNumber).padStart(2, "0")}/{String(session.metrics.applicable_a).padStart(2, "0")}
                         </span>
                         <span
                           className={`badge ${
@@ -795,9 +797,6 @@ export function InspectorWorkspace({
                           }`}
                         >
                           {formatSeverity(activeCtrl.severity)}
-                        </span>
-                        <span className="task-room-label">
-                          {activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)}
                         </span>
                       </div>
 
@@ -922,50 +921,58 @@ export function InspectorWorkspace({
                         )}
 
                         <div>
-                          <label
-                            className={`capture-tile ${
-                              photoCheck
-                                ? photoCheck.isAcceptable
-                                  ? "done"
-                                  : "warn"
-                                : ""
-                            }`}
-                            htmlFor="inp-step-photo"
-                          >
-                            <input
-                              id="inp-step-photo"
-                              type="file"
-                              accept="image/*"
-                              capture="environment"
-                              className="sr-only"
-                              onChange={onPhotoPick}
-                            />
-                            <span className="capture-tile-icon" aria-hidden="true">
-                              <Camera size={22} />
-                            </span>
-                            <span className="capture-tile-text">
-                              <span className="capture-tile-title">
-                                {photoCheck
-                                  ? photoCheck.isAcceptable
-                                    ? "Foto lista · Tocar para repetir"
-                                    : "Foto insuficiente · Repetir"
-                                  : "Tomar foto del paño"}
+                          <input
+                            id="inp-step-photo"
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            className="sr-only"
+                            onChange={onPhotoPick}
+                          />
+                          {!photoCheck ? (
+                            <label className="capture-tile" htmlFor="inp-step-photo">
+                              <span className="capture-tile-icon" aria-hidden="true">
+                                <Camera size={22} />
                               </span>
-                              <span className="capture-tile-sub" aria-live="polite">
-                                {photoCheck
-                                  ? photoCheck.isAcceptable
-                                    ? `${Math.round(photoCheck.sizeBytes / 1024)} KB · Buena nitidez`
-                                    : formatPhotoIssues(photoCheck.issues)
-                                  : "Usa buena luz y encuadra toda la zona."}
+                              <span className="capture-tile-text">
+                                <span className="capture-tile-title">
+                                  Tomar foto del paño
+                                </span>
+                                <span className="capture-tile-sub" aria-live="polite">
+                                  Usa buena luz y encuadra toda la zona.
+                                </span>
                               </span>
-                            </span>
-                          </label>
-                          {photoCheck && (
-                            <div className="photo-preview-frame">
-                              <img
-                                src={photoCheck.previewUrl}
-                                alt={`${activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)}, ${activeCtrl.title}, captura actual`}
-                              />
+                            </label>
+                          ) : (
+                            <div className={`photo-evidence-frame ${photoCheck.isAcceptable ? "ok" : "warn"}`}>
+                              <div className="photo-evidence-media">
+                                <img
+                                  src={photoCheck.previewUrl}
+                                  alt={`${activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)}, ${activeCtrl.title}, captura actual`}
+                                />
+                                <label htmlFor="inp-step-photo" className="photo-retake-btn">
+                                  <Camera size={14} aria-hidden="true" />
+                                  Repetir
+                                </label>
+                              </div>
+                              <div
+                                className={`photo-telemetry-bar ${photoCheck.isAcceptable ? "ok" : "warn"}`}
+                                aria-live="polite"
+                              >
+                                {photoCheck.isAcceptable ? (
+                                  <>
+                                    <span>
+                                      640PX · NIT {photoCheck.sharpness} · {Math.round(photoCheck.sizeBytes / 1024)} KB
+                                    </span>
+                                    <strong>OK</strong>
+                                  </>
+                                ) : (
+                                  <>
+                                    <span>{formatPhotoIssues(photoCheck.issues)}</span>
+                                    <strong>REPETIR</strong>
+                                  </>
+                                )}
+                              </div>
                             </div>
                           )}
                         </div>
@@ -975,7 +982,7 @@ export function InspectorWorkspace({
                         <span className="quick-chips-label">
                           Notas rápidas (un toque, sin teclado)
                         </span>
-                        <div className="chips-wrap">
+                        <div className="chips-grid">
                           {catMeta.quickChips.map((chip) => {
                             const active = inspectorText
                               .toLowerCase()
@@ -992,18 +999,19 @@ export function InspectorWorkspace({
                               </button>
                             );
                           })}
+                          {!showNoteInput && !inspectorText && (
+                            <button
+                              type="button"
+                              className="chip-btn chip-btn-manual"
+                              onClick={() => setShowNoteInput(true)}
+                            >
+                              <Plus size={15} aria-hidden="true" />
+                              Nota manual
+                            </button>
+                          )}
                         </div>
 
-                        {!showNoteInput && !inspectorText ? (
-                          <button
-                            type="button"
-                            className="btn btn-compact btn-ghost"
-                            onClick={() => setShowNoteInput(true)}
-                          >
-                            <Plus size={15} />
-                            Escribir nota manual
-                          </button>
-                        ) : (
+                        {(showNoteInput || inspectorText) && (
                           <div className="field" style={{ marginTop: 8 }}>
                             <label htmlFor="txt-inspector-note">
                               Observación del inspector
@@ -1031,10 +1039,19 @@ export function InspectorWorkspace({
                             />
                             <div>
                               <span className="copilot-label">Copiloto Águila</span>
-                              <span className="copilot-sub">Asistente en terreno</span>
+                              <span className="copilot-sub">Voz en terreno</span>
                             </div>
                           </div>
-                          <span className="badge neutral">Push-to-Talk</span>
+                          <button
+                            type="button"
+                            className={`copilot-mode-btn ${showAskInput ? "active" : ""}`}
+                            aria-expanded={showAskInput}
+                            aria-label={showAskInput ? "Ocultar entrada de texto" : "Escribir consulta sin micrófono"}
+                            onClick={() => setShowAskInput((prev) => !prev)}
+                          >
+                            <Keyboard size={14} aria-hidden="true" />
+                            {showAskInput ? "Cerrar" : "Escribir"}
+                          </button>
                         </div>
                         {proactive && (
                           <div
@@ -1072,18 +1089,22 @@ export function InspectorWorkspace({
                         )}
                         <div className="copilot-quick-queries" aria-label="Consultas normativas rápidas">
                           {[
-                            "¿Tolerancia cerámica soplada y ceja?",
-                            "¿Enchufes permitidos cerca de ducha?",
-                            "¿Prueba de presión manómetro RIDAA?",
-                          ].map((q) => (
+                            { tag: "CDT", q: "¿Tolerancia cerámica soplada y ceja?" },
+                            { tag: "RIC", q: "¿Enchufes permitidos cerca de ducha?" },
+                            { tag: "RIDAA", q: "¿Prueba de presión manómetro RIDAA?" },
+                          ].map(({ tag, q }) => (
                             <button
                               key={q}
                               type="button"
-                              className="chip-btn"
+                              className="norm-query-btn"
                               disabled={asking || !online}
                               onClick={() => void handleQuickNormQuery(q)}
                             >
-                              {q}
+                              <span className="norm-query-text">{q}</span>
+                              <span className="norm-query-tag">
+                                {tag}
+                                <ChevronRight size={14} aria-hidden="true" />
+                              </span>
                             </button>
                           ))}
                         </div>
@@ -1101,33 +1122,36 @@ export function InspectorWorkspace({
                               ? "Consultando a Águila…"
                               : "Hablar con Águila"}
                         </button>
-                        <form
-                          className="copilot-ask-row"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const q = askText.trim();
-                            if (!q || asking) return;
-                            setAskText("");
-                            void handleQuickNormQuery(q);
-                          }}
-                        >
-                          <label htmlFor="copilot-ask-input" className="sr-only">
-                            Consultar norma o dar instrucción por texto
-                          </label>
-                          <input
-                            id="copilot-ask-input"
-                            value={askText}
-                            onChange={(e) => setAskText(e.target.value)}
-                            placeholder="Ej. ¿altura lavamanos OGUC?"
-                          />
-                          <button
-                            type="submit"
-                            className="btn btn-compact btn-primary"
-                            disabled={asking || !askText.trim() || !online}
+                        {showAskInput && (
+                          <form
+                            className="copilot-ask-row"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const q = askText.trim();
+                              if (!q || asking) return;
+                              setAskText("");
+                              void handleQuickNormQuery(q);
+                            }}
                           >
-                            Preguntar
-                          </button>
-                        </form>
+                            <label htmlFor="copilot-ask-input" className="sr-only">
+                              Consultar norma o dar instrucción por texto
+                            </label>
+                            <input
+                              id="copilot-ask-input"
+                              value={askText}
+                              autoFocus
+                              onChange={(e) => setAskText(e.target.value)}
+                              placeholder="Ej. ¿altura lavamanos OGUC?"
+                            />
+                            <button
+                              type="submit"
+                              className="btn btn-compact btn-primary"
+                              disabled={asking || !askText.trim() || !online}
+                            >
+                              Consultar
+                            </button>
+                          </form>
+                        )}
                         {asking && (
                           <div className="copilot-thinking" role="status" aria-live="polite">
                             <div className="copilot-thinking-head">
@@ -1314,7 +1338,7 @@ export function InspectorWorkspace({
                               ? "Motivo para postergar"
                               : "Motivo obligatorio (No aplica)"}
                           </h3>
-                          <div className="chips-wrap">
+                          <div className="chips-grid">
                             {SECONDARY_REASON_CHIPS.map((chip) => (
                               <button
                                 key={chip}
@@ -1582,16 +1606,16 @@ export function InspectorWorkspace({
             className={`nav-item ${subTab === "recorrido" ? "active" : ""}`}
             onClick={() => setSubTab("recorrido")}
           >
-            <ClipboardList size={20} />
-            <span>Recorrido</span>
+            <ClipboardList size={18} />
+            <span>01 · Recorrido</span>
           </button>
           <button
             type="button"
             className={`nav-item ${subTab === "resumen" ? "active" : ""}`}
             onClick={() => setSubTab("resumen")}
           >
-            <FileCheck2 size={20} />
-            <span>Resumen</span>
+            <FileCheck2 size={18} />
+            <span>02 · Resumen</span>
             {session && session.metrics.pending_p > 0 && (
               <span className="nav-badge">{session.metrics.pending_p}</span>
             )}

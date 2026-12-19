@@ -78,6 +78,7 @@ from aguila.domain.models import (
     SiteAssignment,
 )
 from aguila.domain.normativa_catalog import NormativeCatalog
+from aguila.domain.obra_contexto import ObraContexto, load_obra
 from aguila.domain.normative_checks import (
     evaluate_step as evaluate_normative_step,
     exam_envelope,
@@ -110,11 +111,15 @@ class AppSettings:
     contracts_path: Path = Path("config/subcontractor_contracts.yaml")
     normative_checks_path: Path = Path("config/normative_checks.yaml")
     playbooks_path: Path = Path("config/remediation_playbooks.yaml")
+    # Obra de la demo (Gantt y presupuesto ficticios de la Hack 2026 CChC). Opcional.
+    obra_path: Path = Path("config/obra_demo.yaml")
     seed_fixture_path: Path = Path("data/fixtures/seed_inspections.json")
     frontend_dist_dir: Path = Path("frontend/dist")
     offline_mode: bool = True
     seed_on_startup: bool = True
     development: bool = False
+    # Solo para la muestra local aislada. No se carga desde la API ni el entorno.
+    demo_at: datetime | None = None
     site_id: str = DEFAULT_SITE_ID
     db_engine: str = "sqlite"
     database_url: str = field(default="", repr=False)
@@ -138,6 +143,7 @@ class AppSettings:
             playbooks_path=Path(
                 os.getenv("AGUILA_PLAYBOOKS_PATH", "config/remediation_playbooks.yaml")
             ),
+            obra_path=Path(os.getenv("AGUILA_OBRA_PATH", "config/obra_demo.yaml")),
             seed_fixture_path=Path(
                 os.getenv("AGUILA_SEED_FIXTURE_PATH", "data/fixtures/seed_inspections.json")
             ),
@@ -212,6 +218,12 @@ def create_app(
 ) -> FastAPI:
     """Construye la aplicación FastAPI modular de Águila 2.0 (Rev. 3)."""
     cfg = settings or AppSettings.from_env()
+
+    def remediation_now() -> datetime:
+        if cfg.development and cfg.demo_at is not None:
+            return cfg.demo_at
+        return datetime.now(timezone.utc)
+
     proto_res = load_inspection_protocols(cfg.protocols_path)
     contracts_res = load_subcontractor_contracts(cfg.contracts_path)
 
@@ -267,9 +279,18 @@ def create_app(
         if absent:
             normative_errors.append(f"Reglas del entrecruce sin catálogo: {', '.join(absent)}")
     checks_version = normative_checks_cfg.checks_version if normative_checks_cfg else None
+    # Obra de la demo: si falta o es inválida, el agente sigue sin contexto de Gantt.
+    obra_cfg = None
+    obra_error: str | None = None
+    if cfg.obra_path.is_file():
+        try:
+            obra_cfg = load_obra(cfg.obra_path)
+        except ValueError as exc:
+            obra_error = str(exc)
     remediation_service = RemediationAgentService(
         RemediationPlanner(
             load_playbooks(cfg.playbooks_path),
+            obra=ObraContexto(obra_cfg) if obra_cfg else None,
             # Demo: fines de semana cuentan como día hábil. Despliegue real: jornada del YAML.
             demo_dias_habiles=cfg.development
             and os.getenv("AGUILA_DEMO_DIAS_HABILES", "true").lower() == "true",
@@ -345,6 +366,12 @@ def create_app(
             ),
             "config_errors": proto_res.errors + contracts_res.errors,
             "normative_checks_errors": normative_errors,
+            "obra_demo": (
+                {"nombre": obra_cfg.nombre, "fecha_corte": obra_cfg.fecha_corte, "ficticia": obra_cfg.ficticio}
+                if obra_cfg
+                else None
+            ),
+            "obra_demo_error": obra_error,
             "external_network": "OFFLINE" if dispatcher.offline_mode else "ONLINE_SIMULATED",
             "vlm_mode": ("VISUAL_REMOTE_CONFIGURED" if visual_service.enabled and visual_service.url and visual_service.model
                          else "VISUAL_REMOTE_UNAVAILABLE" if visual_service.enabled else "OFFLINE_DETERMINISTIC"),
@@ -1191,7 +1218,7 @@ def create_app(
             acoustic_classification=acoustic_classification,
             photo_quality=photo_quality,
         )
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = remediation_now().isoformat()
         obs = ObservationRecord(
             site_id=site_id,
             observation_id=observation_id,
@@ -1384,7 +1411,7 @@ def create_app(
         """Propone 2-3 soluciones. No decide: una persona autorizada debe elegir."""
         obs, step = _remediation_context(observation_id)
         proposal = await remediation_service.propose(
-            obs, step, start_at or datetime.now(timezone.utc)
+            obs, step, start_at or remediation_now()
         )
         return {
             "proposal": proposal.model_dump(),
@@ -1412,7 +1439,7 @@ def create_app(
         obs, step = _remediation_context(observation_id)
         try:
             plan, engine = await remediation_service.plan(
-                obs, step, payload.option_id, payload.start_at or datetime.now(timezone.utc)
+                obs, step, payload.option_id, payload.start_at or remediation_now()
             )
         except KeyError as exc:
             raise HTTPException(status_code=422, detail="Opción de solución no válida.") from exc
@@ -1420,7 +1447,7 @@ def create_app(
             option_id=payload.option_id,
             chosen_by=payload.actor_id,
             chosen_role=payload.actor_role,
-            chosen_at=datetime.now(timezone.utc).isoformat(),
+            chosen_at=remediation_now().isoformat(),
             rationale=payload.rationale,
             engine=engine,  # type: ignore[arg-type]
             plan=plan,
