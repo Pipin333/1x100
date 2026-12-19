@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CalendarClock, Coins, Lightbulb, Loader2, Users } from "lucide-react";
 import type {
+  ContextoObra,
   RemediationDecision,
   RemediationLine,
   RemediationProposal,
@@ -57,6 +58,39 @@ function ResourceList({ title, lines }: { title: string; lines: RemediationLine[
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** Gantt y presupuesto de la obra: actividad, holgura y ruta crítica del hallazgo. */
+function ObraContext({ ctx }: { ctx: ContextoObra }) {
+  const a = ctx.actividad;
+  return (
+    <div
+      className={`banner obra-context ${a.ruta_critica && a.holgura_dh === 0 ? "warn" : "info"}`}
+      role="note"
+      aria-label="Contexto de la obra"
+    >
+      <strong>
+        {ctx.obra} · piso {ctx.piso} · actividad {a.edt}
+      </strong>
+      <span className="row-gap">
+        <span className="badge neutral">
+          Avance {a.avance_real_pct}% real / {a.avance_plan_pct}% plan
+        </span>
+        <span className={`badge ${a.ruta_critica && a.holgura_dh === 0 ? "danger" : "ok"}`}>
+          {a.ruta_critica && a.holgura_dh === 0
+            ? "Ruta crítica, sin holgura"
+            : `Holgura ${a.holgura_dh} días hábiles`}
+        </span>
+        {ctx.partida && (
+          <span className="badge neutral">
+            Partida {ctx.partida.codigo}: {clp.format(ctx.partida.pu_clp)}/{ctx.partida.unidad}
+          </span>
+        )}
+      </span>
+      <span>{ctx.impacto}</span>
+      <span className="muted-text">{ctx.aviso}</span>
     </div>
   );
 }
@@ -174,6 +208,7 @@ export function RemediationPanel({
               Plazo contractual vence: {formatWhen(proposal.plazo_contractual_vence)}
             </p>
           )}
+          {proposal.contexto_obra && <ObraContext ctx={proposal.contexto_obra} />}
           {proposal.opciones.map((o) => (
             <label
               key={o.option_id}
@@ -207,6 +242,20 @@ export function RemediationPanel({
                 {o.riesgos.length > 0 && (
                   <span className="muted-text">Riesgo: {o.riesgos.join(" ")}</span>
                 )}
+                {proposal.contexto_obra?.impactos
+                  .filter((i) => i.option_id === o.option_id)
+                  .map((i) => (
+                    <span
+                      key={i.option_id}
+                      className={`badge ${i.cabe_en_holgura ? "ok" : "warn"}`}
+                    >
+                      {i.cabe_en_holgura == null
+                        ? "Fuera del periodo de la actividad. Impacto sin estimar"
+                        : i.cabe_en_holgura
+                        ? `Ocupa ${i.dias_obra} día(s) hábil(es), cabe en la holgura`
+                        : `Ocupa ${i.dias_obra} día(s) hábil(es): riesgo de ${i.atraso_potencial_dh} día(s) hábil(es) de atraso`}
+                    </span>
+                  ))}
               </span>
             </label>
           ))}
@@ -252,6 +301,7 @@ export function RemediationPanel({
               {plan.programacion.alerta}
             </div>
           )}
+          {plan.contexto_obra && <ObraContext ctx={plan.contexto_obra} />}
 
           <h3>
             <Users size={16} aria-hidden="true" /> Recursos

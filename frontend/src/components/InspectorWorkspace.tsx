@@ -611,7 +611,7 @@ export function InspectorWorkspace({
                   id="inp-unit-id"
                   value={unitId}
                   onChange={(e) => onUnitIdChange(e.target.value)}
-                  placeholder="Ej. DEPTO-402"
+                  placeholder="Ej. DEPTO-302"
                 />
               </div>
 

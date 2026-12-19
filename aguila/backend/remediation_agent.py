@@ -113,6 +113,7 @@ class RemediationAgentService:
                 "nota_inspector": observation.inspector_note,
                 "resumen": observation.summary,
             },
+            "contexto_obra": proposal.contexto_obra.impacto if proposal.contexto_obra else None,
             "recomendacion_id": proposal.recomendacion_id,
             "motivo_recomendacion": proposal.motivo_recomendacion,
             "opciones": [
@@ -126,7 +127,10 @@ class RemediationAgentService:
                 }
                 for o in proposal.opciones
             ],
-            "instruccion": "Escribe una justificación de 1 frase para cada option_id.",
+            "instruccion": (
+                "Escribe una justificación de 1 frase para cada option_id. Si hay "
+                "contexto_obra, considera si la actividad va en ruta crítica."
+            ),
         }
         parsed = await self._chat(context, _ProposalText)
         if parsed is None:

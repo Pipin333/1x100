@@ -2200,3 +2200,9 @@ label:focus-within {
 .norm-review {
   margin: 10px 0;
 }
+
+/* Contexto de obra del agente de soluciones (Gantt y presupuesto). */
+.banner.obra-context {
+  flex-direction: column;
+  font-weight: 500;
+}
