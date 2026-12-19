@@ -76,7 +76,16 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
 
             <aside className="hero-flow-card" aria-label="Recorrido Águila en tres pasos">
               <div className="hero-flow-head">
-                <span>Flujo de inspección trazable</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+                  <img
+                    src="/aguila-avatar.jpg"
+                    alt="Copiloto Águila"
+                    width={36}
+                    height={36}
+                    className="copilot-avatar-sm"
+                  />
+                  <span>Flujo de inspección trazable</span>
+                </span>
                 <span className="badge ok">Funciona sin señal</span>
               </div>
               <ol className="hero-flow-list">

@@ -1,5 +1,5 @@
-const CACHE_NAME = "aguila-shell-v9";
-const SHELL_URLS = ["/", "/index.html", "/manifest.webmanifest", "/icon-aguila.svg"];
+const CACHE_NAME = "aguila-shell-v10";
+const SHELL_URLS = ["/", "/index.html", "/manifest.webmanifest", "/icon-aguila.svg", "/aguila-avatar.jpg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

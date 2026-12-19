@@ -733,10 +733,19 @@ export function InspectorWorkspace({
 
                       <div className="copilot-dock" aria-label="Asistente por voz Push-to-Talk">
                         <div className="copilot-head">
-                          <span className="copilot-label">
-                            <Sparkles size={14} aria-hidden="true" />
-                            Copiloto Águila
-                          </span>
+                          <div className="copilot-identity">
+                            <img
+                              src="/aguila-avatar.jpg"
+                              alt="Copiloto Águila"
+                              width={44}
+                              height={44}
+                              className="copilot-avatar"
+                            />
+                            <div>
+                              <span className="copilot-label">Copiloto Águila</span>
+                              <span className="copilot-sub">Asistente en terreno</span>
+                            </div>
+                          </div>
                           <span className="badge neutral">Push-to-Talk</span>
                         </div>
                         {proactive && (
