@@ -4,6 +4,7 @@
 )
 
 $ErrorActionPreference = "Stop"
+if (-not $env:AGUILA_ENV -and $HostAddress -eq "127.0.0.1") { $env:AGUILA_ENV = "development" }
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 

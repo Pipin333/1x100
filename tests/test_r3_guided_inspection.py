@@ -56,6 +56,7 @@ def _wav_pcm16(freq_hz: float = 450.0, amplitude: float = 12000.0, sr: int = 160
 
 def _make_app(tmp_path: Path, contracts_path: Path | None = None):
     settings = AppSettings(
+        development=True,
         db_path=tmp_path / "r3.db",
         evidence_dir=tmp_path / "evidence",
         protocols_path=REPO_ROOT / "config" / "inspection_protocols.yaml",

@@ -5,14 +5,22 @@ Repositorio del equipo **1X100** en el **Hack 2026 CChC** (18 al 20 de diciembre
 **Track:** Agentes para la obra  
 **Integrantes:** Felipe Riquelme (Líder · Contacto principal), Alexander Colque, Rodolfo Recabarren
 
-**Águila 2.0** es la **capa inteligente de terreno *offline-first* que alimenta a iConstruye / ERP** (no reemplaza a iConstruye, Calidad Cloud ni Foco en Obra). Opera con el único hardware presente en el 100% de las faenas: el celular del inspector. Guía pasos físicos en terreno basados en el **Manual de Tolerancias CDT/CChC (3ª ed., mayo 2018 — Doc. Nº 42)**, evalúa evidencia acústica y fotográfica, exige cierre verificado *antes vs después*, cruza cada hallazgo contra la cláusula exacta del **contrato activo del subcontratista** (retención técnica 5%–10% sobre flujo líquido, separada de la retención laboral F30-1 Ley 20.123 y criterio IVA SII) y calcula un **Índice de Recontratación con Nivel de Certeza estadística (`N`)** para respaldar licitaciones y el derecho a repetir (Art. 18 LGUC).
+**Águila 2.0** guía al inspector paso a paso. Registra controles conformes, observados, postergados y no aplicables. Permite entregar un informe parcial y actualizarlo al completar la visita. Una foto adicional mantiene el hallazgo pendiente hasta la revisión humana.
 
-## Arquitectura en 2 Capas (Sin Servidor Central en Obra)
+La completitud compara controles evaluados con aplicables. El cumplimiento compara conformes con evaluados. Ambos se limitan al alcance de la visita. El índice histórico experimental aún requiere compromisos y cantidades recibidas para medir completitud contractual.
 
-1. **Capa 1 — Celular del inspector (100% offline, gama media-baja):** guía por voz nativa (`Web Speech API`), control de nitidez e iluminación on-device (Laplaciano 2D), análisis acústico FFT de golpe en cerámica (3 s) y cola offline.
-2. **Capa 2 — Backend + VLM Serverless asincrónico:** sincronización de fotos comprimidas (`< 150 KB`), verificación semántica VLM (actualmente en modo `VLM_DRY_RUN=true` determinista), cruce contractual, outbox con TTL anti-ráfagas, bloqueo de unidad para Estado de Pago y Acta de Recepción.
+## Recorrido y entrega
 
-**Stack del MVP (React + Vite + Tailwind, FastAPI, Supabase, agente y Whisper provisional):** ver [`docs/ARQUITECTURA_STACK.md`](docs/ARQUITECTURA_STACK.md), con las decisiones abiertas marcadas.
+La PWA React/Vite conserva capturas y operaciones en IndexedDB. Precarga protocolos con señal y mantén la pestaña de trabajo para continuar sin red. El backend FastAPI usa SQLite WAL. Cada solicitud de informe lleva un `op_id` estable. Reintentar la misma operación devuelve la versión previa (200), cambiar sus parámetros genera un conflicto (409) y una entrega intencional nueva usa otra clave (201). Clientes anteriores sin clave se deduplican por contenido.
+
+La bandeja se consulta por obra. `LOCAL_ONLY` significa persistido sin entrega externa. `PENDING_RECIPIENT` indica que falta asignación. Una simulación de Telegram no acredita envío. El informe queda disponible en la bandeja interna.
+
+## Acceso
+
+- **Demo local**. El script PowerShell usa `development` en 127.0.0.1 cuando la variable no existe. El selector de roles es una simulación para datos ficticios. No expongas esta modalidad a redes externas.
+- **Despliegue autenticado**. Exporta en el proceso `AGUILA_ENV=production`, `AGUILA_SITE_ID`, `SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY`. Sirve la aplicación y API en el mismo origen HTTPS. El script no carga archivos .env automáticamente. Sin configuración de identidad el acceso queda bloqueado.
+- Configura en Supabase Auth los campos de administrador `app_metadata.site_id` y `app_metadata.aguila_role` (INSPECTOR, SITE_MANAGER o QUALITY_LEAD). El inspector registra y entrega. Calidad o el encargado revisan y gestionan asignaciones. La API verifica el usuario contra Auth en cada solicitud. Cookie segura HttpOnly. Al expirar, vuelve a iniciar sesión con el mismo usuario y sincroniza. Utiliza dispositivos de confianza, los datos locales por usuario persisten al salir.
+- Cada despliegue autenticado atiende una obra y usa una base y evidencias separadas por obra, sin datos de demo. Configura YAML propios de esa obra. Los registros de desarrollo no se migran. Supabase se usa para identidad. Los datos siguen en SQLite. WebSocket queda limitado a desarrollo mientras no exista autorización por suscripción.
 
 ## Roadmap Fase 2 — Drones Multi-Etapa (DGAC DAN 151)
 
@@ -121,8 +129,7 @@ Chrome en Android exige contexto seguro (`https://` o `http://localhost`):
    adb reverse tcp:8000 tcp:8000
    ```
    y abre `http://localhost:8000` en Chrome del A56.
-2. **Opción inalámbrica (misma Wi-Fi / demo en sala):** exponer el puerto `8000` mediante un túnel HTTPS (ej. Cloudflare Tunnel / ngrok) y abrir esa URL HTTPS en el A56.
 
-**Estado real verificado vs. pendiente físico:**
-- **Verificado en este equipo:** `12/12` pruebas Python (`pytest -v`) cubriendo caso referencia `30/23/4/3 → 90,0%/85,2%` y `100%/76,7%`, visita sin hallazgos, `E=0`, `NA`, 2 hallazgos en 1 control, foto borrosa, pausa/reanuda, idempotencia `200`/`409`, encargado ausente, contrato ausente, RBAC de cierre humano, clipping FFT y hash SHA-256 + compilación `vite build` (`dist/` generado en `1.12s`).
-- **Pendiente de verificación física:** prueba end-to-end en el **Samsung Galaxy A56** (permisos de cámara/micrófono denegados, modo avión + reinicio de Chrome, reconexión y prueba real sobre 2 cerámicas).
+## Validación pendiente
+
+Ensayar en teléfono físico la captura, permisos denegados, modo avión, recarga, sincronización y revisión por el encargado. Probar también el acceso con usuarios de una instancia Supabase real antes del piloto.

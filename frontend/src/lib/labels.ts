@@ -47,6 +47,8 @@ const EVIDENCE_LABELS: Record<EvidenceKind, string> = {
 };
 
 const DELIVERY_STATUS_LABELS: Record<string, string> = {
+  LOCAL_ONLY: "Guardado en bandeja · Sin envío externo",
+  ALERT_SENT: "Aceptado por el proveedor",
   PENDING_DISPATCH: "En cola de envío",
   PENDING_RECIPIENT: "Falta encargado asignado",
   DELIVERED: "Recibido en bandeja",

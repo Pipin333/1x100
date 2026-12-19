@@ -5,6 +5,7 @@ import { ManagerWorkspace } from "./components/ManagerWorkspace";
 import { AppHeader, RoleGate, type AppRole } from "./components/RoleSelector";
 import { recordTap3Seconds, type TapCaptureResult } from "./lib/audioTap";
 import {
+  selectOfflineStore,
   enqueueOp,
   listOps,
   loadLocalSessions,
@@ -26,7 +27,7 @@ import type {
   SiteAssignment,
 } from "./types";
 
-const DEFAULT_SITE_ID = "OBRA-LOS-CASTANOS";
+import type { Identity } from "./AccessGate";
 const ROLE_STORAGE_KEY = "aguila_role_v1";
 
 function readSavedRole(): AppRole | null {
@@ -43,8 +44,12 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
-export default function App() {
-  const [role, setRole] = useState<AppRole | null>(readSavedRole);
+export default function App({identity, onLogout}: {identity: Identity; onLogout: () => void}) {
+  const DEFAULT_SITE_ID = identity.site_id;
+  const [role, setRole] = useState<AppRole | null>(() => identity.development
+    ? readSavedRole()
+    : identity.role === "INSPECTOR" ? "inspector" : "manager");
+  selectOfflineStore(identity.development ? "" : [identity.site_id,identity.actor_id,role].join(":"));
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [protocols, setProtocols] = useState<ProtocolsPayload | null>(null);
   const [assignment, setAssignment] = useState<SiteAssignment | null>(null);
@@ -58,7 +63,7 @@ export default function App() {
 
   // Formulario nueva sesión (Inspector)
   const [unitId, setUnitId] = useState("DEPTO-402");
-  const [inspectorId, setInspectorId] = useState("Felipe Riquelme");
+  const [inspectorId, setInspectorId] = useState(identity.actor_id ?? "Felipe Riquelme");
   const [selectedRooms, setSelectedRooms] = useState<string[]>(["BANO_PRINCIPAL"]);
 
   // Captura paso activo (Inspector)
@@ -173,10 +178,10 @@ export default function App() {
     try {
       const queue = await listOps();
       let synced = 0;
+      const blocked = new Set<string>();
       for (const op of queue) {
-        if (op.sync_state === "CONFIRMED" || op.sync_state === "CONFLICT") {
-          continue;
-        }
+        if (op.sync_state === "CONFLICT") blocked.add(op.session_id);
+        if (op.sync_state === "CONFIRMED" || blocked.has(op.session_id)) continue;
         await updateOpState(op.op_id, "SYNCING");
         try {
           if (op.kind === "CREATE_SESSION") {
@@ -205,6 +210,7 @@ export default function App() {
               { method: "POST", body: fd }
             );
             if (r.status === 409) {
+              blocked.add(op.session_id);
               await updateOpState(
                 op.op_id,
                 "CONFLICT",
@@ -225,8 +231,13 @@ export default function App() {
             const r = await fetch(`/api/v1/sessions/${op.session_id}/reports`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(op.payload),
+              body: JSON.stringify({...op.payload, op_id: op.op_id}),
             });
+            if (r.status === 409) {
+              blocked.add(op.session_id);
+              await updateOpState(op.op_id, "CONFLICT", "Informe en conflicto.");
+              continue;
+            }
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
             if (resSnap.ok) {
@@ -238,6 +249,7 @@ export default function App() {
             synced++;
           }
         } catch (err) {
+          blocked.add(op.session_id);
           await updateOpState(
             op.op_id,
             "RECOVERABLE_ERROR",
@@ -246,7 +258,9 @@ export default function App() {
         }
       }
       setOps(await listOps());
-      if (synced > 0) {
+      if (blocked.size) {
+        setBanner({kind:"warn", text:"Hay registros sin sincronizar. Verifica la sesión y reintenta."});
+      } else if (synced > 0) {
         setBanner({
           kind: "ok",
           text: `Sincronización lista: ${synced} registro(s) enviado(s).`,
@@ -259,9 +273,10 @@ export default function App() {
   }
 
   async function loadInbox() {
+    if (!identity.development && role !== "manager") return;
     if (!navigator.onLine) return;
     try {
-      const r = await fetch("/api/v1/manager/inbox");
+      const r = await fetch(`/api/v1/manager/inbox?site_id=${encodeURIComponent(DEFAULT_SITE_ID)}`);
       if (!r.ok) return;
       const d = await r.json();
       setInboxReports(d.reports ?? []);
@@ -783,7 +798,7 @@ export default function App() {
         role={role}
         online={online}
         pendingOpsCount={pendingOpsCount}
-        onChangeRole={handleClearRole}
+        onChangeRole={identity.development ? handleClearRole : onLogout}
         onSyncQueue={syncOutbox}
       />
 
@@ -820,7 +835,7 @@ export default function App() {
             photoCheck={photoCheck}
             recording={recording}
             onUnitIdChange={setUnitId}
-            onInspectorIdChange={setInspectorId}
+            onInspectorIdChange={identity.development ? setInspectorId : () => {}}
             onToggleRoom={(code) =>
               setSelectedRooms((prev) =>
                 prev.includes(code)

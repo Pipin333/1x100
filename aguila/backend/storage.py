@@ -175,6 +175,14 @@ class AguilaV2Storage:
                     FOREIGN KEY (session_id) REFERENCES inspection_sessions(session_id) ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS report_requests (
+                    session_id TEXT NOT NULL,
+                    operation_id TEXT NOT NULL,
+                    request_hash TEXT NOT NULL,
+                    report_id TEXT NOT NULL REFERENCES inspection_reports(report_id),
+                    PRIMARY KEY(session_id, operation_id)
+                );
+
                 CREATE TABLE IF NOT EXISTS idempotency_ops (
                     op_id TEXT PRIMARY KEY,
                     content_sha256 TEXT NOT NULL,
@@ -547,9 +555,29 @@ class AguilaV2Storage:
                 ),
             )
 
-    def save_report_version(self, report: InspectionReportVersion) -> InspectionReportVersion:
-        """Guarda una versión inmutable del informe al encargado."""
+    def save_report_version(
+        self, report: InspectionReportVersion, operation_id: str, request_hash: str
+    ) -> tuple[InspectionReportVersion, bool]:
+        """La clave del cliente, la versión y el estado de la visita se confirman juntos."""
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            prior = conn.execute(
+                """SELECT request_hash, payload_json FROM report_requests
+                   JOIN inspection_reports USING(report_id)
+                   WHERE report_requests.session_id=? AND operation_id=?""",
+                (report.session_id, operation_id),
+            ).fetchone()
+            if prior:
+                if prior["request_hash"] != request_hash:
+                    raise ValueError("La operación corresponde a otra solicitud.")
+                return InspectionReportVersion.model_validate_json(prior["payload_json"]), False
+            version = conn.execute(
+                "SELECT COALESCE(MAX(version_no),0)+1 FROM inspection_reports WHERE session_id=?",
+                (report.session_id,),
+            ).fetchone()[0]
+            report = report.model_copy(update={
+                "version_no": version, "report_id": f"rep_{report.session_id}_v{version}"
+            })
             conn.execute(
                 """
                 INSERT INTO inspection_reports (
@@ -565,6 +593,10 @@ class AguilaV2Storage:
                     report.created_at,
                 ),
             )
+            conn.execute(
+                "INSERT INTO report_requests VALUES (?,?,?,?)",
+                (report.session_id, operation_id, request_hash, report.report_id),
+            )
             new_session_status: SessionStatus = (
                 "COMPLETED" if report.report_state == "COMPLETE" else "PARTIAL_SUBMITTED"
             )
@@ -572,7 +604,7 @@ class AguilaV2Storage:
                 "UPDATE inspection_sessions SET status = ?, updated_at = ? WHERE session_id = ?",
                 (new_session_status, report.created_at, report.session_id),
             )
-        return report
+        return report, True
 
     def next_report_version(self, session_id: str) -> int:
         """Retorna el siguiente número de versión de informe para una sesión."""

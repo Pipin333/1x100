@@ -222,6 +222,7 @@ class ObservationRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     observation_id: str
+    site_id: str | None = None
     unit_id: str
     room_code: str
     step_code: str
