@@ -60,7 +60,7 @@ export function NormativeCheckPanel({ defs, inputs, notice, onChange }: Normativ
                       type="text"
                       inputMode="decimal"
                       autoComplete="off"
-                      placeholder={`${m.comparator === "min" ? "mín. " : m.comparator === "max" ? "máx. " : ""}${String(m.limit).replace(".", ",")}`}
+                      placeholder={placeholderFor(m)}
                       value={given.valores[m.key] ?? ""}
                       onChange={(e) =>
                         update(def.rule_id, { valores: { ...given.valores, [m.key]: e.target.value } })
@@ -92,6 +92,12 @@ export function NormativeCheckPanel({ defs, inputs, notice, onChange }: Normativ
       )}
     </section>
   );
+}
+
+function placeholderFor(m: NormativeCheckDef["measures"][number]): string {
+  const n = (x: number) => String(x).replace(".", ",");
+  if (m.comparator === "range" && m.limit_max != null) return `${n(m.limit)} a ${n(m.limit_max)}`;
+  return `${m.comparator === "min" ? "mín. " : m.comparator === "max" ? "máx. " : ""}${n(m.limit)}`;
 }
 
 const OUTCOME_ORDER = ["NO_CUMPLE", "REQUIERE_REVISION", "CUMPLE", "NO_APLICA"] as const;

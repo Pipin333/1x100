@@ -41,8 +41,9 @@ export interface NormativeMeasureSpec {
   key: string;
   label: string;
   unit: string;
-  comparator: "min" | "max" | "target";
+  comparator: "min" | "max" | "target" | "range";
   limit: number;
+  limit_max?: number | null;
 }
 
 /** Regla del catálogo que se contrasta en un paso (examen normativo de referencia). */
@@ -57,6 +58,7 @@ export interface NormativeCheckDef {
   evidencia_requerida: string;
   is_draft: boolean;
   guia: string;
+  parte_visual?: string;
   measures: NormativeMeasureSpec[];
 }
 

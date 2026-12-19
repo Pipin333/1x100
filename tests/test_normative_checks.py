@@ -36,7 +36,7 @@ def test_every_mapped_step_exists_in_protocols() -> None:
     proto = load_inspection_protocols(REPO_ROOT / "config" / "inspection_protocols.yaml").value
     steps = {s.step_code for room in proto.rooms.values() for s in room.steps}
     assert set(CONFIG.steps) <= steps
-    # Los 7 controles actuales tienen al menos una regla que contrastar.
+    # Cada control del protocolo (incluido Baño accesible) tiene reglas que contrastar.
     assert steps <= set(CONFIG.steps)
 
 
@@ -207,3 +207,29 @@ def test_not_applicable_control_clears_exam(tmp_path: Path) -> None:
         )
         assert r.status_code == 201
         assert r.json()["normative_checks"] == []
+
+
+def test_bano_accesible_a21_bars_range_and_visual_part() -> None:
+    # Barras dentro de norma: queda en revisión por la superficie antideslizante (parte visual).
+    good = _by_rule(evaluate_step(CONFIG, CATALOG, "BANO_ACCESIBLE", parse_rule_inputs({
+        "OGUC-A21": {"valores": {"diametro_barra_cm": 4.0, "largo_barra_m": 0.7, "altura_barra_m": 0.75}},
+    })))
+    assert good["OGUC-A21"]["outcome"] == "REQUIERE_REVISION"
+    assert "antideslizante" in good["OGUC-A21"]["motivo"]
+    # Diámetro sin máximo (A21 rev. 2): 6 cm no se castiga; 3 cm sí.
+    thick = _by_rule(evaluate_step(CONFIG, CATALOG, "BANO_ACCESIBLE", parse_rule_inputs({
+        "OGUC-A21": {"valores": {"diametro_barra_cm": 6.0}},
+    })))
+    assert thick["OGUC-A21"]["outcome"] == "REQUIERE_REVISION"
+    thin = _by_rule(evaluate_step(CONFIG, CATALOG, "BANO_ACCESIBLE", parse_rule_inputs({
+        "OGUC-A21": {"valores": {"diametro_barra_cm": 3.0, "largo_barra_m": 0.7, "altura_barra_m": 0.75}},
+    })))
+    assert thin["OGUC-A21"]["outcome"] == "NO_CUMPLE"
+    assert "mínimo 3,5 cm" in thin["OGUC-A21"]["motivo"]
+
+    # A27 es un rango 0,40–0,80 m.
+    for value, expected in ((0.4, "CUMPLE"), (0.8, "CUMPLE"), (0.85, "NO_CUMPLE"), (0.3, "NO_CUMPLE")):
+        res = _by_rule(evaluate_step(CONFIG, CATALOG, "BANO_ACCESIBLE", parse_rule_inputs({
+            "OGUC-A27": {"valores": {"altura_accesorio_inodoro_m": value}},
+        })))
+        assert res["OGUC-A27"]["outcome"] == expected, value

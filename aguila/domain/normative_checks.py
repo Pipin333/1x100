@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from aguila.domain.loaders import LoadResult
 from aguila.domain.normativa_catalog import (
@@ -22,7 +22,7 @@ from aguila.domain.normativa_catalog import (
 )
 
 CheckOutcome = Literal["CUMPLE", "NO_CUMPLE", "REQUIERE_REVISION", "NO_APLICA"]
-Comparator = Literal["min", "max", "target"]
+Comparator = Literal["min", "max", "target", "range"]
 
 # Holgura numérica solo para errores de coma flotante, no es una tolerancia de obra.
 _EPS = 1e-9
@@ -52,6 +52,15 @@ class MeasureSpec(BaseModel):
     unit: str = Field(min_length=1, max_length=8)
     comparator: Comparator
     limit: float
+    limit_max: float | None = None
+
+    @model_validator(mode="after")
+    def _range_needs_max(self) -> "MeasureSpec":
+        if (self.comparator == "range") != (self.limit_max is not None):
+            raise ValueError("limit_max va solo con comparator 'range'.")
+        if self.limit_max is not None and self.limit_max < self.limit:
+            raise ValueError("limit_max debe ser >= limit.")
+        return self
 
 
 class StepRuleCheck(BaseModel):
@@ -61,6 +70,7 @@ class StepRuleCheck(BaseModel):
 
     rule_id: str = Field(min_length=1)
     guia: str = ""
+    parte_visual: str = ""
     measures: list[MeasureSpec] = Field(default_factory=list)
 
 
@@ -146,6 +156,10 @@ def _compare(spec: MeasureSpec, value: float) -> tuple[bool | None, str]:
     if spec.comparator == "max":
         ok = value <= spec.limit + _EPS
         return ok, f"{val} {spec.unit} {'≤' if ok else '>'} máximo {lim} {spec.unit}"
+    if spec.comparator == "range" and spec.limit_max is not None:
+        top = _fmt(spec.limit_max)
+        ok = spec.limit - _EPS <= value <= spec.limit_max + _EPS
+        return ok, f"{val} {spec.unit} {'dentro' if ok else 'fuera'} del rango {lim}–{top} {spec.unit}"
     if abs(value - spec.limit) <= _EPS:
         return True, f"{val} {spec.unit} = {lim} {spec.unit}"
     return None, (
@@ -180,6 +194,7 @@ def step_check_catalog(
                     "evidencia_requerida": rule.evidencia_requerida,
                     "is_draft": rule.is_draft,
                     "guia": check.guia,
+                    "parte_visual": check.parte_visual,
                     "measures": [m.model_dump() for m in check.measures],
                 }
             )
@@ -245,6 +260,9 @@ def evaluate_step(
                 else "; ".join(m["detail"] for m in measures if m["ok"] is None) + "."
             )
             outcome = "REQUIERE_REVISION"
+        elif check.parte_visual:
+            outcome = "REQUIERE_REVISION"
+            motivo = f"Medidas dentro del requisito; falta verificar: {check.parte_visual}."
         else:
             outcome = "CUMPLE"
             motivo = "Todas las medidas dentro del requisito de la regla en borrador."

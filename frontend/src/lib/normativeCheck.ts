@@ -49,6 +49,11 @@ function compare(spec: NormativeMeasureSpec, value: number): [boolean | null, st
     const ok = value <= spec.limit + EPS;
     return [ok, `${val} ${spec.unit} ${ok ? "≤" : ">"} máximo ${lim} ${spec.unit}`];
   }
+  if (spec.comparator === "range" && spec.limit_max != null) {
+    const top = fmt(spec.limit_max);
+    const ok = value >= spec.limit - EPS && value <= spec.limit_max + EPS;
+    return [ok, `${val} ${spec.unit} ${ok ? "dentro" : "fuera"} del rango ${lim}–${top} ${spec.unit}`];
+  }
   if (Math.abs(value - spec.limit) <= EPS) return [true, `${val} ${spec.unit} = ${lim} ${spec.unit}`];
   return [
     null,
@@ -83,6 +88,9 @@ export function evaluateRule(def: NormativeCheckDef, input?: NormativeInputs[str
     motivo = pending.length
       ? `Falta medir: ${pending.join(", ")}.`
       : measures.filter((m) => m.ok === null).map((m) => m.detail).join("; ") + ".";
+  } else if (def.parte_visual) {
+    outcome = "REQUIERE_REVISION";
+    motivo = `Medidas dentro del requisito; falta verificar: ${def.parte_visual}.`;
   } else {
     outcome = "CUMPLE";
     motivo = "Todas las medidas dentro del requisito de la regla en borrador.";

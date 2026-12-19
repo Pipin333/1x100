@@ -9,9 +9,13 @@
 # misma unidad que se le pide al inspector (sin conversiones ocultas).
 #   comparator: min    -> cumple si valor >= limit
 #               max    -> cumple si valor <= limit
+#               range  -> cumple si limit <= valor <= limit_max
 #               target -> la norma fija un valor sin tolerancia publicada: igual al
 #                         límite cumple; distinto queda "requiere revisión" (nunca
 #                         "no cumple" automático, porque no hay tolerancia escrita).
+# parte_visual: lo que la regla exige y no se mide (p. ej. superficie
+# antideslizante). Si existe, "cumple" baja a "requiere revisión" hasta que un
+# humano lo verifique.
 # Una regla con método distinto de "medicion" (visual, documental o mixta) nunca
 # entrega "cumple" automático: como máximo "requiere revisión".
 checks_version: "0.1.0-borrador"
@@ -26,6 +30,63 @@ steps:
           unit: mm
           comparator: max
           limit: 1
+
+  BANO_ACCESIBLE:
+    - rule_id: OGUC-A21
+      guia: "Mide cada barra de apoyo: diámetro con pie de metro, largo y altura desde piso terminado. No se infiere el anclaje desde la foto."
+      parte_visual: "superficie antideslizante de las barras"
+      measures:
+        - key: diametro_barra_cm
+          label: "Diámetro de la barra"
+          unit: cm
+          comparator: min
+          limit: 3.5
+        - key: largo_barra_m
+          label: "Largo de la barra"
+          unit: m
+          comparator: min
+          limit: 0.60
+        - key: altura_barra_m
+          label: "Altura de la barra desde piso terminado"
+          unit: m
+          comparator: target
+          limit: 0.75
+    - rule_id: OGUC-A14
+      guia: "Mide el vano y el paso libre con la puerta abierta en 90°."
+      parte_visual: "si abre hacia dentro, que no invada el área de giro de 1,50 m"
+      measures:
+        - key: vano_puerta_m
+          label: "Vano de la puerta"
+          unit: m
+          comparator: min
+          limit: 0.90
+        - key: paso_libre_puerta_m
+          label: "Paso libre de la puerta"
+          unit: m
+          comparator: min
+          limit: 0.80
+    - rule_id: OGUC-A22
+      guia: "Mide desde el muro al eje del inodoro, y desde ese eje a la barra abatible del lado de transferencia."
+      measures:
+        - key: eje_inodoro_muro_m
+          label: "Eje del inodoro al muro"
+          unit: m
+          comparator: target
+          limit: 0.40
+        - key: barra_abatible_eje_m
+          label: "Barra abatible al eje del inodoro"
+          unit: m
+          comparator: target
+          limit: 0.40
+    - rule_id: OGUC-A27
+      guia: "Mide la altura de los accesorios del inodoro (portarrollo, accionamiento) desde piso terminado."
+      measures:
+        - key: altura_accesorio_inodoro_m
+          label: "Altura del accesorio del inodoro"
+          unit: m
+          comparator: range
+          limit: 0.40
+          limit_max: 0.80
 
   SELLO_SILICONA_TINA:
     - rule_id: CDT-SEL-01

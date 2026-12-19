@@ -53,6 +53,17 @@ rooms:
         tolerance_ref: "Manual de Tolerancias CDT/CChC (3ª ed. 2018) — Instalaciones sanitarias y pendientes de piso"
         remediation_template: "Corregir pendiente hacia pileta/desagüe y verificar estanqueidad mediante prueba de escurrimiento."
 
+      - step_code: "BANO_ACCESIBLE"
+        order: 4
+        title: "Baño accesible: barras de apoyo, puerta e inodoro (si aplica)"
+        capture_mode: "PHOTO_VLM"
+        required_evidence: ["PHOTO"]
+        specialty: "TERMINACIONES_GENERALES"
+        severity: "HIGH"
+        voice_prompt: "Solo si este baño es accesible: mide diámetro, largo y altura de las barras de apoyo, el vano y paso libre de la puerta y la ubicación del inodoro, y toma una foto. Si el baño no es accesible, marca No aplica."
+        tolerance_ref: "OGUC art. 4.1.7 n.º 6 (accesibilidad DS 50) — reglas en borrador, examen normativo de referencia"
+        remediation_template: "Reubicar o reemplazar barras de apoyo, ajustar puerta o inodoro según OGUC 4.1.7 n.º 6 y verificar con profesional antes del cierre."
+
   COCINA:
     room_name: "Cocina"
     steps:

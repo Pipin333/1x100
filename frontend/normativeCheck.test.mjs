@@ -48,3 +48,15 @@ test('serializes only informed rules as numbers', () => {
     { 'OGUC-H01': { aplica: true, valores: { altura_piso_cielo_m: 2.4 } } },
   );
 });
+
+test('range comparator and visual part keep human in the loop', () => {
+  const A27 = { ...H01, rule_id: 'OGUC-A27',
+    measures: [{ key: 'h', label: 'Altura', unit: 'm', comparator: 'range', limit: 0.4, limit_max: 0.8 }] };
+  assert.equal(evaluateRule(A27, val('h', '0,8')).outcome, 'CUMPLE');
+  assert.equal(evaluateRule(A27, val('h', '0,85')).outcome, 'NO_CUMPLE');
+  const A21 = { ...H01, rule_id: 'OGUC-A21', parte_visual: 'superficie antideslizante',
+    measures: [{ key: 'd', label: 'Diámetro', unit: 'cm', comparator: 'min', limit: 3.5 }] };
+  const r = evaluateRule(A21, val('d', '6'));
+  assert.equal(r.outcome, 'REQUIERE_REVISION');
+  assert.match(r.motivo, /antideslizante/);
+});
