@@ -1,0 +1,72 @@
+{
+  "proposal": {
+    "observation_id": "DEMO-LOS-BOLDOS-01",
+    "hallazgo_tipo": "Palmeta hueca (soplada) en piso o muro de baño",
+    "fuente": "PLAYBOOK",
+    "opciones": [
+      {
+        "option_id": "REPOSICION_PUNTUAL",
+        "titulo": "Reposición puntual de las palmetas huecas",
+        "descripcion": "Retirar solo las palmetas que suenan huecas, limpiar y preparar el sustrato, reinstalar con adhesivo flexible de fraguado rápido por doble encolado y fraguar.",
+        "cuando_conviene": "Pocas palmetas huecas aisladas, sustrato sano y piezas de reposición del mismo lote.",
+        "riesgos": [
+          "Diferencia de tono si no quedan piezas del mismo lote.",
+          "Si el sustrato está contaminado, el hueco puede reaparecer en palmetas vecinas."
+        ],
+        "recomendada": true,
+        "justificacion": "Es la solución técnica preferida para este tipo de hallazgo y entra en el plazo contractual.",
+        "resumen": {
+          "costo_total_clp": 171741,
+          "duracion_horas_trabajo": 5.5,
+          "termino_estimado": "2027-12-16T08:30-03:00",
+          "cumple_plazo_contractual": true,
+          "holgura_horas": 0.5
+        }
+      },
+      {
+        "option_id": "INYECCION_RESINA",
+        "titulo": "Inyección de resina epóxica sin retirar la palmeta",
+        "descripcion": "Perforar la cantería en las esquinas de la palmeta hueca, inyectar resina epóxica de baja viscosidad para rellenar el vacío, cargar la pieza y resellar la cantería.",
+        "cuando_conviene": "Palmeta sana (sin fisuras) con vacío parcial bajo la pieza y sin piezas de reposición disponibles.",
+        "riesgos": [
+          "No corrige un sustrato contaminado ni sin adherencia en toda la superficie.",
+          "Requiere verificar con nueva prueba de golpe; si persiste el sonido hueco, pasar a reposición."
+        ],
+        "recomendada": false,
+        "justificacion": "Palmeta sana (sin fisuras) con vacío parcial bajo la pieza y sin piezas de reposición disponibles.",
+        "resumen": {
+          "costo_total_clp": 92646,
+          "duracion_horas_trabajo": 3.5,
+          "termino_estimado": "2027-12-15T09:30-03:00",
+          "cumple_plazo_contractual": true,
+          "holgura_horas": 23.5
+        }
+      },
+      {
+        "option_id": "RECAMBIO_PANO",
+        "titulo": "Recambio completo del paño de piso",
+        "descripcion": "Retirar todo el paño de piso del baño, regularizar el sustrato, reinstalar porcelanato nuevo con adhesivo flexible y fraguar.",
+        "cuando_conviene": "Muchas palmetas huecas, sustrato con problemas generalizados o sin piezas del mismo lote (para evitar diferencias de tono).",
+        "riesgos": [
+          "Mayor costo y tiempo; probablemente excede el plazo contractual de corrección.",
+          "Riesgo de dañar sellos de tina y desagüe al demoler: revisar sellos al terminar."
+        ],
+        "recomendada": false,
+        "justificacion": "Excede el plazo contractual de corrección.",
+        "resumen": {
+          "costo_total_clp": 584584,
+          "duracion_horas_trabajo": 16.5,
+          "termino_estimado": "2027-12-18T08:30-03:00",
+          "cumple_plazo_contractual": false,
+          "holgura_horas": -47.5
+        }
+      }
+    ],
+    "recomendacion_id": "REPOSICION_PUNTUAL",
+    "motivo_recomendacion": "Es la solución técnica preferida para este tipo de hallazgo y entra en el plazo contractual.",
+    "plazo_contractual_vence": "2027-12-16T09:00-03:00",
+    "requiere_eleccion_humana": true,
+    "aviso": "Estimados de referencia con datos de ejemplo: no son cotización ni programación contractual. Un profesional debe validarlos antes de ejecutar.",
+    "engine": "DETERMINISTIC_FALLBACK"
+  }
+}

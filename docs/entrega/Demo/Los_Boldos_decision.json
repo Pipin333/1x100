@@ -1,0 +1,273 @@
+{
+  "decision": {
+    "plan": {
+      "observation_id": "DEMO-LOS-BOLDOS-01",
+      "option_id": "REPOSICION_PUNTUAL",
+      "titulo": "Reposición puntual de las palmetas huecas",
+      "resumen": "",
+      "recursos": {
+        "humanos": [
+          {
+            "tipo": "HUMANO",
+            "descripcion": "Maestro ceramista ×1",
+            "unidad": "HH",
+            "cantidad": 5.0,
+            "precio_unitario_clp": 9000,
+            "subtotal_clp": 45000
+          },
+          {
+            "tipo": "HUMANO",
+            "descripcion": "Ayudante ×1",
+            "unidad": "HH",
+            "cantidad": 5.0,
+            "precio_unitario_clp": 5500,
+            "subtotal_clp": 27500
+          }
+        ],
+        "tecnicos": [
+          {
+            "tipo": "TECNICO",
+            "descripcion": "Porcelanato de reposición 60x60 (mismo lote)",
+            "unidad": "m2",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 18000,
+            "subtotal_clp": 18000
+          },
+          {
+            "tipo": "TECNICO",
+            "descripcion": "Adhesivo flexible fraguado rápido C2F (saco 25 kg)",
+            "unidad": "saco",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 16500,
+            "subtotal_clp": 16500
+          },
+          {
+            "tipo": "TECNICO",
+            "descripcion": "Fragüe sanitario color existente (kg)",
+            "unidad": "kg",
+            "cantidad": 2.0,
+            "precio_unitario_clp": 3200,
+            "subtotal_clp": 6400
+          },
+          {
+            "tipo": "TECNICO",
+            "descripcion": "Cortadora, llana dentada, mazo de goma y niveles",
+            "unidad": "global",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 12000,
+            "subtotal_clp": 12000
+          }
+        ],
+        "infraestructura": [
+          {
+            "tipo": "INFRAESTRUCTURA",
+            "descripcion": "Protección de tina, desagüe y vanitorio",
+            "unidad": "global",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 6000,
+            "subtotal_clp": 6000
+          },
+          {
+            "tipo": "INFRAESTRUCTURA",
+            "descripcion": "Retiro de escombros del departamento",
+            "unidad": "global",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 8000,
+            "subtotal_clp": 8000
+          },
+          {
+            "tipo": "INFRAESTRUCTURA",
+            "descripcion": "Acceso coordinado al departamento y corte de uso del baño",
+            "unidad": "global",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 0,
+            "subtotal_clp": 0
+          }
+        ]
+      },
+      "presupuesto": {
+        "moneda": "CLP",
+        "partidas": [
+          {
+            "tipo": "HUMANO",
+            "descripcion": "Maestro ceramista ×1",
+            "unidad": "HH",
+            "cantidad": 5.0,
+            "precio_unitario_clp": 9000,
+            "subtotal_clp": 45000
+          },
+          {
+            "tipo": "HUMANO",
+            "descripcion": "Ayudante ×1",
+            "unidad": "HH",
+            "cantidad": 5.0,
+            "precio_unitario_clp": 5500,
+            "subtotal_clp": 27500
+          },
+          {
+            "tipo": "TECNICO",
+            "descripcion": "Porcelanato de reposición 60x60 (mismo lote)",
+            "unidad": "m2",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 18000,
+            "subtotal_clp": 18000
+          },
+          {
+            "tipo": "TECNICO",
+            "descripcion": "Adhesivo flexible fraguado rápido C2F (saco 25 kg)",
+            "unidad": "saco",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 16500,
+            "subtotal_clp": 16500
+          },
+          {
+            "tipo": "TECNICO",
+            "descripcion": "Fragüe sanitario color existente (kg)",
+            "unidad": "kg",
+            "cantidad": 2.0,
+            "precio_unitario_clp": 3200,
+            "subtotal_clp": 6400
+          },
+          {
+            "tipo": "TECNICO",
+            "descripcion": "Cortadora, llana dentada, mazo de goma y niveles",
+            "unidad": "global",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 12000,
+            "subtotal_clp": 12000
+          },
+          {
+            "tipo": "INFRAESTRUCTURA",
+            "descripcion": "Protección de tina, desagüe y vanitorio",
+            "unidad": "global",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 6000,
+            "subtotal_clp": 6000
+          },
+          {
+            "tipo": "INFRAESTRUCTURA",
+            "descripcion": "Retiro de escombros del departamento",
+            "unidad": "global",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 8000,
+            "subtotal_clp": 8000
+          },
+          {
+            "tipo": "INFRAESTRUCTURA",
+            "descripcion": "Acceso coordinado al departamento y corte de uso del baño",
+            "unidad": "global",
+            "cantidad": 1.0,
+            "precio_unitario_clp": 0,
+            "subtotal_clp": 0
+          }
+        ],
+        "costo_directo_clp": 139400,
+        "gastos_generales_pct": 12.0,
+        "gastos_generales_clp": 16728,
+        "contingencia_pct": 10.0,
+        "contingencia_clp": 15613,
+        "total_clp": 171741,
+        "cargo_sugerido": "Costo a cargo del subcontratista responsable (DEMO-01, Cláusula 4.2), sujeto a revisión contractual."
+      },
+      "programacion": {
+        "zona_horaria": "America/Santiago",
+        "calendario": "JORNADA_OBRA",
+        "inicio": "2027-12-14T09:00-03:00",
+        "termino": "2027-12-16T08:30-03:00",
+        "horas_trabajo": 5.5,
+        "tareas": [
+          {
+            "tarea_id": "T1",
+            "nombre": "Coordinar acceso y proteger el baño",
+            "recurso": "Ayudante",
+            "tipo": "TRABAJO",
+            "horas": 0.5,
+            "inicio": "2027-12-14T09:00-03:00",
+            "termino": "2027-12-14T09:30-03:00",
+            "depende_de": []
+          },
+          {
+            "tarea_id": "T2",
+            "nombre": "Retirar palmetas huecas y limpiar sustrato",
+            "recurso": "Maestro ceramista",
+            "tipo": "TRABAJO",
+            "horas": 1.5,
+            "inicio": "2027-12-14T09:30-03:00",
+            "termino": "2027-12-14T11:00-03:00",
+            "depende_de": [
+              "T1"
+            ]
+          },
+          {
+            "tarea_id": "T3",
+            "nombre": "Reinstalar palmetas con doble encolado",
+            "recurso": "Maestro ceramista",
+            "tipo": "TRABAJO",
+            "horas": 2.0,
+            "inicio": "2027-12-14T11:00-03:00",
+            "termino": "2027-12-14T13:00-03:00",
+            "depende_de": [
+              "T2"
+            ]
+          },
+          {
+            "tarea_id": "T4",
+            "nombre": "Curado del adhesivo de fraguado rápido",
+            "recurso": "—",
+            "tipo": "ESPERA",
+            "horas": 4.0,
+            "inicio": "2027-12-14T13:00-03:00",
+            "termino": "2027-12-14T17:00-03:00",
+            "depende_de": [
+              "T3"
+            ]
+          },
+          {
+            "tarea_id": "T5",
+            "nombre": "Fraguar, limpiar y retirar protecciones",
+            "recurso": "Maestro ceramista",
+            "tipo": "TRABAJO",
+            "horas": 1.0,
+            "inicio": "2027-12-15T08:00-03:00",
+            "termino": "2027-12-15T09:00-03:00",
+            "depende_de": [
+              "T4"
+            ]
+          },
+          {
+            "tarea_id": "T6",
+            "nombre": "Curado del fragüe (sin tránsito ni agua)",
+            "recurso": "—",
+            "tipo": "ESPERA",
+            "horas": 12.0,
+            "inicio": "2027-12-15T09:00-03:00",
+            "termino": "2027-12-15T21:00-03:00",
+            "depende_de": [
+              "T5"
+            ]
+          },
+          {
+            "tarea_id": "T7",
+            "nombre": "Prueba de golpe y foto después para el cierre",
+            "recurso": "Inspector de calidad",
+            "tipo": "TRABAJO",
+            "horas": 0.5,
+            "inicio": "2027-12-16T08:00-03:00",
+            "termino": "2027-12-16T08:30-03:00",
+            "depende_de": [
+              "T6"
+            ]
+          }
+        ],
+        "plazo_contractual_vence": "2027-12-16T09:00-03:00",
+        "cumple_plazo_contractual": true,
+        "holgura_horas": 0.5,
+        "alerta": null
+      },
+      "aviso": "Estimados de referencia con datos de ejemplo: no son cotización ni programación contractual. Un profesional debe validarlos antes de ejecutar."
+    },
+    "actor_id": "DEMO-ENCARGADO",
+    "actor_role": "ENCARGADO",
+    "rationale": "Simulación de reposición puntual dentro del plazo de 48 horas."
+  }
+}
