@@ -86,6 +86,8 @@ export interface Observation {
   summary: string;
   inspector_note: string;
   acoustic_classification: string | null;
+  local_comparison?: "SIMILAR" | "DIFFERENT" | "NO_REFERENCE" | null;
+  reference_id?: string | null;
   evidence_before_url: string;
   evidence_after_url: string;
   evidence_pending: boolean;

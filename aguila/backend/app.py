@@ -17,6 +17,7 @@ from fastapi import (
     File,
     Form,
     Header,
+    Depends,
     HTTPException,
     Query,
     Request,
@@ -28,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from aguila.backend.access import install_access
 
 from aguila.backend.notifier import (
     NotificationChannel,
@@ -48,6 +50,7 @@ from aguila.domain.loaders import (
 )
 from aguila.domain.models import (
     AcousticClassification,
+    LocalComparison,
     ContractsConfig,
     ControlAttempt,
     ControlInstance,
@@ -88,6 +91,8 @@ class AppSettings:
     frontend_dist_dir: Path = Path("frontend/dist")
     offline_mode: bool = True
     seed_on_startup: bool = True
+    development: bool = False
+    site_id: str = DEFAULT_SITE_ID
 
     @classmethod
     def from_env(cls) -> "AppSettings":
@@ -105,7 +110,8 @@ class AppSettings:
             ),
             frontend_dist_dir=Path(os.getenv("AGUILA_FRONTEND_DIST", "frontend/dist")),
             offline_mode=os.getenv("AGUILA_OFFLINE_MODE", "true").lower() == "true",
-            seed_on_startup=True,
+            development=os.getenv("AGUILA_ENV") == "development",
+            site_id=os.getenv("AGUILA_SITE_ID", DEFAULT_SITE_ID),
         )
 
 
@@ -146,6 +152,7 @@ class CreateSessionRequest(BaseModel):
 class CreateReportRequest(BaseModel):
     """Opciones de emisión de informe versionado."""
 
+    op_id: str | None = Field(default=None, min_length=1, max_length=160)
     allow_partial: bool = True
     actor_id: str = Field(default="inspector_terreno", min_length=1)
 
@@ -168,15 +175,27 @@ def create_app(
     contracts: ContractsConfig | None = contracts_res.value
 
     max_snapshot = protocols.globals.max_snapshot_bytes if protocols else 153_600
-    storage = AguilaV2Storage(cfg.db_path)
-    vault = EvidenceVault(cfg.evidence_dir, max_bytes=max_snapshot)
+    # Una base y un directorio por obra en modo autenticado. Nunca mezclar con la demo.
+    if not SAFE_ID_RE.fullmatch(cfg.site_id):
+        raise ValueError("AGUILA_SITE_ID inválido")
+    db_path, evidence_dir = cfg.db_path, cfg.evidence_dir
+    if not cfg.development:
+        scope = hashlib.sha256(cfg.site_id.encode()).hexdigest()
+        db_path = db_path.parent / "sites" / scope / db_path.name
+        evidence_dir = evidence_dir / scope
+        if protocols:
+            protocols = protocols.model_copy(update={"site_assignments": {
+                k: a for k, a in protocols.site_assignments.items() if a.site_id == cfg.site_id
+            }})
+    storage = AguilaV2Storage(db_path)
+    vault = EvidenceVault(evidence_dir, max_bytes=max_snapshot)
 
     if protocols is not None:
         for assignment in protocols.site_assignments.values():
             if storage.get_site_assignment(assignment.site_id) is None:
                 storage.upsert_site_assignment(assignment)
 
-    if cfg.seed_on_startup:
+    if cfg.development and cfg.seed_on_startup:
         storage.seed_from_fixture(cfg.seed_fixture_path)
 
     channel: NotificationChannel = notification_channel or SimulatedTelegramChannel(
@@ -192,9 +211,14 @@ def create_app(
     hub = _WebSocketHub()
 
     app = FastAPI(title="Águila 2.0 API Core (Rev. 3)", version="2.1.0")
+    install_access(app, cfg.development, cfg.site_id)
+
+    def trusted_role(request: Request, x_actor_role: str | None = Header(default=None)):
+        return x_actor_role if cfg.development else request.state.account["role"]
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=["*"] if cfg.development else [],
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -264,7 +288,7 @@ def create_app(
 
     @app.get("/api/v1/contracts")
     async def get_contracts(
-        x_actor_role: str | None = Header(default=None),
+        x_actor_role: str | None = Depends(trusted_role),
     ) -> dict[str, Any]:
         cont = _require_contracts()
         # No exponer montos ni otros contratos al rol inspector.
@@ -305,7 +329,7 @@ def create_app(
     async def put_site_assignment(
         site_id: str,
         payload: SiteAssignment,
-        x_actor_role: str | None = Header(default=None),
+        x_actor_role: str | None = Depends(trusted_role),
     ) -> dict[str, Any]:
         if x_actor_role not in AUTHORIZED_REVIEW_ROLES:
             raise HTTPException(
@@ -320,7 +344,7 @@ def create_app(
     @app.delete("/api/v1/sites/{site_id}/assignment")
     async def delete_site_assignment(
         site_id: str,
-        x_actor_role: str | None = Header(default=None),
+        x_actor_role: str | None = Depends(trusted_role),
     ) -> dict[str, Any]:
         if x_actor_role not in AUTHORIZED_REVIEW_ROLES:
             raise HTTPException(
@@ -333,7 +357,11 @@ def create_app(
     # --- Sesiones y controles esperados (P0 Revisión 3) ---
 
     @app.post("/api/v1/sessions")
-    async def create_session(req: CreateSessionRequest) -> JSONResponse:
+    async def create_session(req: CreateSessionRequest, request: Request) -> JSONResponse:
+        if not cfg.development:
+            if req.site_id != cfg.site_id:
+                raise HTTPException(403, "Obra no autorizada.")
+            req.inspector_id = request.state.account["actor_id"]
         proto = _require_protocols()
         selected_rooms = req.room_codes or ([req.room_code] if req.room_code else list(proto.rooms.keys()))
         invalid = [r for r in selected_rooms if r not in proto.rooms]
@@ -420,6 +448,7 @@ def create_app(
 
     @app.post("/api/v1/sessions/{session_id}/controls/{instance_id}/evaluate")
     async def evaluate_control(
+        request: Request,
         session_id: str,
         instance_id: str,
         op_id: str = Form(...),
@@ -430,12 +459,18 @@ def create_app(
         captured_at_local: str = Form(default=""),
         physical_confirmed: bool = Form(default=False),
         acoustic_classification: AcousticClassification | None = Form(default=None),
+        local_comparison: LocalComparison | None = Form(default=None),
+        reference_id: str = Form(default="", max_length=100),
         exception_authorized_by: str = Form(default=""),
         observation_id: str = Form(default=""),
         audio: UploadFile | None = File(default=None),
         photo: UploadFile | None = File(default=None),
     ) -> JSONResponse:
         """Evalúa un control esperado con idempotencia estricta y validación de evidencia."""
+        if not cfg.development:
+            actor_id = request.state.account["actor_id"]
+            if exception_authorized_by:
+                raise HTTPException(403, "La excepción requiere autorización independiente.")
         proto = _require_protocols()
         session = storage.get_session(session_id)
         if session is None:
@@ -450,6 +485,13 @@ def create_app(
 
         audio_bytes = await audio.read() if audio is not None else b""
         photo_bytes = await photo.read() if photo is not None else b""
+
+        if local_comparison:
+            needs_reference = local_comparison != "NO_REFERENCE"
+            if not audio_bytes or needs_reference != bool(reference_id) or "AUDIO_TAP" not in inst.required_evidence:
+                raise HTTPException(422, "Comparación sin evidencia o referencia incompatible.")
+        elif reference_id:
+            raise HTTPException(422, "Referencia sin comparación.")
 
         hasher = hashlib.sha256()
         meta_canon = json.dumps(
@@ -469,6 +511,8 @@ def create_app(
             ensure_ascii=False,
         )
         hasher.update(meta_canon.encode("utf-8"))
+        if local_comparison:
+            hasher.update(json.dumps([local_comparison, reference_id]).encode())
         hasher.update(audio_bytes)
         hasher.update(photo_bytes)
         content_sha256 = hasher.hexdigest()
@@ -500,7 +544,13 @@ def create_app(
             try:
                 tap_res = analyze_ceramic_tap_wav(audio_bytes)
                 acoustic_result_dict = tap_res.model_dump()
-                detected_acoustic = detected_acoustic or tap_res.classification
+                if local_comparison:
+                    # El perfil local y la regla histórica miden cosas distintas.
+                    detected_acoustic = None
+                    ai_indication["local_comparison"] = local_comparison
+                    ai_indication["reference_id"] = reference_id or None
+                else:
+                    detected_acoustic = detected_acoustic or tap_res.classification
                 ai_indication["acoustic"] = acoustic_result_dict
                 inst_hash = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:10]
                 inst_slug = f"{re.sub(r'[^A-Za-z0-9_-]', '_', instance_id)[:40]}_{inst_hash}"
@@ -663,6 +713,7 @@ def create_app(
 
                 obs_record = ObservationRecord(
                     observation_id=obs_id,
+                    site_id=session.site_id,
                     unit_id=session.unit_id,
                     room_code=inst.room_code,
                     step_code=inst.step_code,
@@ -677,6 +728,8 @@ def create_app(
                     recommended_action=step.remediation_template,
                     evidence_before_url=evidence_urls.get("PHOTO") or evidence_urls.get("AUDIO_TAP", ""),
                     acoustic_classification=detected_acoustic,
+                    local_comparison=local_comparison,
+                    reference_id=reference_id or None,
                     inspector_note=inspector_text.strip(),
                     created_at=captured_ts,
                     delivery_status=delivery_status,
@@ -752,11 +805,14 @@ def create_app(
 
     @app.post("/api/v1/sessions/{session_id}/reports")
     async def create_session_report(
+        request: Request,
         session_id: str,
         req: CreateReportRequest | None = None,
     ) -> JSONResponse:
         """Emite una nueva versión inmutable del informe dirigido al encargado de obra."""
-        _ = req or CreateReportRequest()
+        options = req or CreateReportRequest()
+        if not cfg.development:
+            options.actor_id = request.state.account["actor_id"]
         session = storage.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Sesión no encontrada.")
@@ -775,7 +831,7 @@ def create_app(
         delivery_status: DeliveryStatus = (
             "PENDING_RECIPIENT"
             if assignment is None
-            else ("LOCAL_ONLY" if dispatcher.offline_mode else "ALERT_SENT")
+            else "LOCAL_ONLY"
         )
 
         findings = [
@@ -789,6 +845,8 @@ def create_app(
                 "evidence_pending": o.evidence_pending,
                 "inspector_text": o.inspector_note or o.summary,
                 "ai_indication": o.acoustic_classification,
+                "local_comparison": o.local_comparison,
+                "reference_id": o.reference_id,
                 "evidence_before_url": o.evidence_before_url,
                 "evidence_after_url": o.evidence_after_url,
                 "contract_verified": o.contract_match_verified,
@@ -821,19 +879,39 @@ def create_app(
             delivery_status=delivery_status,
             created_at=now_iso,
         )
-        storage.save_report_version(report)
+        request_hash = hashlib.sha256(options.model_dump_json().encode()).hexdigest()
+        # Clientes anteriores sin op_id: reutilizar la misma versión si el contenido no cambió.
+        content = report.model_dump_json(exclude={"created_at", "report_id", "version_no"})
+        key = options.op_id or "legacy:" + hashlib.sha256(content.encode()).hexdigest()
+        try:
+            report, created = storage.save_report_version(report, key, request_hash)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not created:
+            return JSONResponse(status_code=200, content=report.model_dump())
         await hub.broadcast({"type": "report.created", "report": report.model_dump()})
         return JSONResponse(status_code=201, content=report.model_dump())
 
     @app.get("/api/v1/manager/inbox")
     async def manager_inbox(site_id: str | None = Query(default=None)) -> dict[str, Any]:
         """Bandeja del encargado: informes versionados y hallazgos pendientes de revisión."""
+        if not cfg.development:
+            if site_id is not None and site_id != cfg.site_id:
+                raise HTTPException(403, "Obra no autorizada.")
+            site_id = cfg.site_id
         reports = storage.list_reports()
-        if site_id:
+        if site_id is not None:
             reports = [r for r in reports if r.site_id == site_id]
         obs = storage.list_observations(include_seed=False)
         pending_review = [o for o in obs if o.review_status != "CLOSED_BY_HUMAN"]
         assignments = storage.list_site_assignments()
+        if site_id is not None:
+            sessions = {s.session_id for s in storage.list_sessions() if s.site_id == site_id}
+            pending_review = [
+                o for o in pending_review
+                if (o.session_id in sessions if o.session_id else o.site_id == site_id)
+            ]
+            assignments = [a for a in assignments if a.site_id == site_id]
         return {
             "site_assignments": [a.model_dump() for a in assignments],
             "reports_count": len(reports),
@@ -866,6 +944,8 @@ def create_app(
     ) -> JSONResponse:
         """Registra observación directa; contrato P1 es opcional (no bloquea P0)."""
         proto = _require_protocols()
+        if not cfg.development and site_id != cfg.site_id:
+            raise HTTPException(403, "Obra no autorizada.")
         if not SAFE_ID_RE.match(observation_id):
             raise HTTPException(status_code=422, detail="observation_id inválido.")
         step = find_step(proto, room_code, step_code)
@@ -905,6 +985,7 @@ def create_app(
         )
         now_iso = datetime.now(timezone.utc).isoformat()
         obs = ObservationRecord(
+            site_id=site_id,
             observation_id=observation_id,
             unit_id=unit_id.strip().upper(),
             room_code=room_code,
@@ -1030,11 +1111,15 @@ def create_app(
 
     @app.post("/api/v1/observations/{observation_id}/review")
     async def review_observation_human(
+        request: Request,
         observation_id: str,
         payload: HumanReviewDecision,
-        x_actor_role: str | None = Header(default=None),
+        x_actor_role: str | None = Depends(trusted_role),
     ) -> dict[str, Any]:
         """Decisión humana autorizada para cerrar o reabrir una observación."""
+        if not cfg.development:
+            payload.actor_id = request.state.account["actor_id"]
+            payload.actor_role = request.state.account["role"]
         if payload.actor_role not in AUTHORIZED_REVIEW_ROLES:
             raise HTTPException(
                 status_code=403,
@@ -1114,6 +1199,9 @@ def create_app(
 
     @app.websocket("/ws/live")
     async def websocket_live(ws: WebSocket) -> None:
+        if not cfg.development:
+            await ws.close(code=1008)
+            return
         await hub.connect(ws)
         try:
             while True:

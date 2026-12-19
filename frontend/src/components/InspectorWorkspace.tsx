@@ -1,0 +1,915 @@
+import { useState } from "react";
+import {
+  AlertTriangle,
+  Camera,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+  Clock,
+  ClipboardList,
+  Eye,
+  FileCheck2,
+  Mic,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  Volume2,
+  WifiOff,
+  Wrench,
+  XCircle,
+} from "lucide-react";
+import type { TapCaptureResult } from "../lib/audioTap";
+import {
+  formatControlState,
+  formatEvidenceKind,
+  formatPhotoIssues,
+  formatRoomName,
+  formatSeverity,
+  getTaskCategory,
+} from "../lib/labels";
+import type { ClientPhotoCheck } from "../lib/photoCheck";
+import type {
+  ControlInstance,
+  ProtocolsPayload,
+  SessionSnapshot,
+  SiteAssignment,
+} from "../types";
+
+type InspectorSubTab = "recorrido" | "resumen";
+
+const SECONDARY_REASON_CHIPS = [
+  "Sin agua en red",
+  "Recinto cerrado",
+  "Falta terminación",
+  "Sin energía eléctrica",
+];
+
+interface InspectorWorkspaceProps {
+  online: boolean;
+  protocols: ProtocolsPayload | null;
+  assignment: SiteAssignment | null;
+  preloadedAt: string | null;
+  pendingOpsCount: number;
+  session: SessionSnapshot | null;
+  activeCtrl: ControlInstance | null;
+  unitId: string;
+  inspectorId: string;
+  selectedRooms: string[];
+  inspectorText: string;
+  reasonText: string;
+  physicalConfirmed: boolean;
+  tapCapture: TapCaptureResult | null;
+  photoCheck: ClientPhotoCheck | null;
+  recording: boolean;
+  onUnitIdChange: (v: string) => void;
+  onInspectorIdChange: (v: string) => void;
+  onToggleRoom: (roomCode: string) => void;
+  onStartSession: () => void;
+  onClearSession: () => void;
+  onTogglePause: () => void;
+  onPrepareOffline: () => void;
+  onSyncOutbox: () => void;
+  onSpeakPrompt: (text: string) => void;
+  onRecordTap: (reference: boolean) => void;
+  referenceReady: boolean;
+  onPhotoPick: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onPhysicalConfirmChange: (checked: boolean) => void;
+  onInspectorTextChange: (v: string) => void;
+  onReasonTextChange: (v: string) => void;
+  onSubmitAction: (
+    outcome: "CONFORMANT" | "OBSERVED" | "INCOMPLETE" | "DEFERRED" | "NOT_APPLICABLE"
+  ) => void;
+  onSelectControl: (instanceId: string) => void;
+  onRequestReport: () => void;
+}
+
+/**
+ * Espacio exclusivo del Inspector en terreno: recorrido guiado paso a paso,
+ * captura de evidencia con una mano, resumen de avance y envío de informe.
+ */
+export function InspectorWorkspace({
+  online,
+  protocols,
+  assignment,
+  preloadedAt,
+  pendingOpsCount,
+  session,
+  activeCtrl,
+  unitId,
+  inspectorId,
+  selectedRooms,
+  inspectorText,
+  reasonText,
+  physicalConfirmed,
+  tapCapture,
+  photoCheck,
+  recording,
+  onUnitIdChange,
+  onInspectorIdChange,
+  onToggleRoom,
+  onStartSession,
+  onClearSession,
+  onTogglePause,
+  onPrepareOffline,
+  onSyncOutbox,
+  onSpeakPrompt,
+  onRecordTap,
+  referenceReady,
+  onPhotoPick,
+  onPhysicalConfirmChange,
+  onInspectorTextChange,
+  onReasonTextChange,
+  onSubmitAction,
+  onSelectControl,
+  onRequestReport,
+}: InspectorWorkspaceProps) {
+  const [subTab, setSubTab] = useState<InspectorSubTab>("recorrido");
+  const [showNoteInput, setShowNoteInput] = useState(false);
+  const [secondaryAction, setSecondaryAction] = useState<"DEFERRED" | "NOT_APPLICABLE" | null>(null);
+  const [showOfflineTools, setShowOfflineTools] = useState(false);
+
+  const progressPct = session
+    ? session.metrics.applicable_a > 0
+      ? Math.round((session.metrics.evaluated_e / session.metrics.applicable_a) * 100)
+      : 0
+    : 0;
+
+  const currentStepNumber =
+    session && activeCtrl
+      ? Math.min(
+          session.metrics.applicable_a,
+          Math.max(1, session.metrics.evaluated_e + 1)
+        )
+      : session?.metrics.applicable_a ?? 0;
+
+  function appendQuickChip(chip: string) {
+    const trimmed = inspectorText.trim();
+    if (trimmed.toLowerCase().includes(chip.toLowerCase())) return;
+    onInspectorTextChange(trimmed ? `${trimmed}. ${chip}` : chip);
+  }
+
+  function handleActionAndReset(
+    outcome: "CONFORMANT" | "OBSERVED" | "INCOMPLETE" | "DEFERRED" | "NOT_APPLICABLE"
+  ) {
+    onSubmitAction(outcome);
+    setSecondaryAction(null);
+    setShowNoteInput(false);
+  }
+
+  function renderCategoryIcon(category: "acoustic" | "physical" | "visual") {
+    if (category === "acoustic") return <Mic size={15} />;
+    if (category === "physical") return <Wrench size={15} />;
+    return <Eye size={15} />;
+  }
+
+  function renderStateIcon(state: ControlInstance["control_state"]) {
+    if (state === "CONFORMANT") return <CheckCircle2 size={18} color="#15803d" />;
+    if (state === "OBSERVED") return <AlertTriangle size={18} color="#b91c1c" />;
+    if (state === "INCOMPLETE") return <Clock size={18} color="#a16207" />;
+    if (state === "DEFERRED") return <Pause size={18} color="#a16207" />;
+    if (state === "NOT_APPLICABLE") return <XCircle size={18} color="#475569" />;
+    return <Circle size={18} color="#64748b" />;
+  }
+
+  function renderStateBadgeClass(state: ControlInstance["control_state"]): string {
+    if (state === "CONFORMANT") return "ok";
+    if (state === "OBSERVED") return "danger";
+    if (state === "INCOMPLETE" || state === "DEFERRED") return "warn";
+    return "neutral";
+  }
+
+  return (
+    <div className="role-view">
+      {subTab === "recorrido" && (
+        <>
+          {!session ? (
+            <section className="card">
+              <h2>Nueva inspección en terreno</h2>
+              <p className="muted-text" style={{ marginTop: 0 }}>
+                Elige unidad y recintos para congelar los controles obligatorios
+                del protocolo.
+              </p>
+
+              {!preloadedAt && (
+                <div className="banner warn" style={{ marginTop: 12 }}>
+                  <WifiOff size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div style={{ flex: 1 }}>
+                    <div>Sin precarga local todavía.</div>
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-warn"
+                      style={{ marginTop: 8 }}
+                      onClick={onPrepareOffline}
+                      disabled={!online}
+                    >
+                      Preparar visita sin señal
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="field" style={{ marginTop: 12 }}>
+                <label htmlFor="inp-unit-id">Unidad o departamento</label>
+                <input
+                  id="inp-unit-id"
+                  value={unitId}
+                  onChange={(e) => onUnitIdChange(e.target.value)}
+                  placeholder="Ej. DEPTO-402"
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="inp-inspector-id">Nombre del inspector</label>
+                <input
+                  id="inp-inspector-id"
+                  value={inspectorId}
+                  onChange={(e) => onInspectorIdChange(e.target.value)}
+                  placeholder="Tu nombre"
+                />
+              </div>
+
+              <div className="field">
+                <label>Recintos incluidos</label>
+                <div className="room-grid">
+                  {protocols ? (
+                    Object.entries(protocols.rooms).map(([code, room]) => {
+                      const active = selectedRooms.includes(code);
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          className={`room-tile ${active ? "active" : ""}`}
+                          aria-pressed={active}
+                          onClick={() => onToggleRoom(code)}
+                        >
+                          <span>{room.room_name}</span>
+                          <span className={`badge ${active ? "info" : "neutral"}`}>
+                            {room.steps.length} paso{room.steps.length === 1 ? "" : "s"}
+                          </span>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div className="muted-text">
+                      Conéctate y prepara la visita para cargar los recintos.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {!assignment && (
+                <div className="banner info">
+                  <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>
+                    Falta asignar Encargado de Obra. Puedes inspeccionar igual;
+                    los avisos quedarán pendientes de destinatario.
+                  </span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn btn-primary btn-block"
+                style={{ minHeight: 54 }}
+                onClick={onStartSession}
+                disabled={selectedRooms.length === 0 || !protocols}
+              >
+                <Play size={18} />
+                Iniciar recorrido guiado
+              </button>
+            </section>
+          ) : (
+            <>
+              <section className="session-bar" aria-label="Progreso de la visita">
+                <div className="session-bar-top">
+                  <div>
+                    <span className="session-unit">{session.session.unit_id}</span>
+                    <span className="session-step-label">
+                      {" "}
+                      · Paso {currentStepNumber} de {session.metrics.applicable_a}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-compact btn-ghost"
+                    onClick={onTogglePause}
+                  >
+                    {session.session.status === "PAUSED" ? (
+                      <>
+                        <Play size={14} /> Retomar
+                      </>
+                    ) : (
+                      <>
+                        <Pause size={14} /> Pausar
+                      </>
+                    )}
+                  </button>
+                </div>
+                <div className="progress-track" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+                </div>
+              </section>
+
+              {session.session.status === "PAUSED" && (
+                <div className="banner warn">
+                  <Pause size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div className="row-between" style={{ flex: 1 }}>
+                    <span>Visita pausada y guardada en este equipo.</span>
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-primary"
+                      onClick={onTogglePause}
+                    >
+                      Retomar ahora
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeCtrl ? (
+                (() => {
+                  const catMeta = getTaskCategory(activeCtrl);
+                  const providedSet = new Set(activeCtrl.provided_evidence);
+                  if (tapCapture) providedSet.add("AUDIO_TAP");
+                  if (photoCheck?.isAcceptable) providedSet.add("PHOTO");
+                  if (physicalConfirmed) providedSet.add("PHYSICAL_CONFIRM");
+
+                  return (
+                    <section
+                      key={activeCtrl.instance_id}
+                      className={`task-card task-enter ${catMeta.className}`}
+                      aria-label={`Control activo: ${activeCtrl.title}`}
+                    >
+                      <div className="task-meta-row">
+                        <span className="task-cat-badge">
+                          {renderCategoryIcon(catMeta.category)}
+                          {catMeta.label}
+                        </span>
+                        <span
+                          className={`badge ${
+                            activeCtrl.severity === "CRITICAL" ? "danger" : "warn"
+                          }`}
+                        >
+                          {formatSeverity(activeCtrl.severity)}
+                        </span>
+                        <span className="task-room-label">
+                          {formatRoomName(activeCtrl.room_code, protocols)}
+                        </span>
+                      </div>
+
+                      <div className="task-title-row">
+                        <h2 className="task-title">{activeCtrl.title}</h2>
+                        <button
+                          type="button"
+                          className="btn-speak"
+                          onClick={() => onSpeakPrompt(activeCtrl.voice_prompt)}
+                        >
+                          <Volume2 size={16} />
+                          Escuchar
+                        </button>
+                      </div>
+
+                      <p className="task-prompt">{activeCtrl.voice_prompt}</p>
+
+                      {activeCtrl.tolerance_ref && (
+                        <div className="tolerance-box">
+                          <strong>Referencia CDT:</strong> {activeCtrl.tolerance_ref}
+                        </div>
+                      )}
+
+                      <div
+                        className="evidence-checklist"
+                        aria-label="Evidencia requerida"
+                      >
+                        {activeCtrl.required_evidence.map((ev) => {
+                          const done = providedSet.has(ev);
+                          return (
+                            <span
+                              key={ev}
+                              className={`evidence-chip ${done ? "done" : ""}`}
+                            >
+                              {done ? <Check size={14} /> : <Circle size={12} />}
+                              {formatEvidenceKind(ev)}
+                            </span>
+                          );
+                        })}
+                      </div>
+
+                      <div className="capture-stack">
+                        {activeCtrl.required_evidence.includes("AUDIO_TAP") && (
+                          <div>
+                            <p className="muted-text">Usa la misma herramienta, distancia y tipo de baldosa. Da tres golpes separados en tres segundos.</p>
+                            <button type="button" className="capture-tile" disabled={recording}
+                              onClick={() => onRecordTap(true)}>
+                              {referenceReady ? "Recalibrar referencia de este control" : "Calibrar con baldosa verificada"}
+                            </button>
+                            <button
+                              type="button"
+                              className={`capture-tile ${
+                                recording
+                                  ? "recording"
+                                  : tapCapture
+                                    ? tapCapture.comparison === "DIFFERENT"
+                                      ? "warn"
+                                      : "done"
+                                    : ""
+                              }`}
+                              onClick={() => onRecordTap(false)}
+                              disabled={recording}
+                            >
+                              <span className="capture-tile-icon" aria-hidden="true">
+                                <Mic size={22} />
+                              </span>
+                              <span className="capture-tile-text">
+                                <span className="capture-tile-title">
+                                  {recording
+                                    ? "Grabando golpe (3 s)..."
+                                    : tapCapture
+                                      ? "Repetir prueba de golpe"
+                                      : "Grabar golpe de cerámica (3 s)"}
+                                </span>
+                                <span className="capture-tile-sub" aria-live="polite">
+                                  {tapCapture
+                                    ? tapCapture.message
+                                    : "Mantén el celular cerca y usa la herramienta para golpear."}
+                                </span>
+                              </span>
+                            </button>
+                          </div>
+                        )}
+
+                        {activeCtrl.required_evidence.includes("PHYSICAL_CONFIRM") && (
+                          <label
+                            className={`capture-tile ${physicalConfirmed ? "done" : ""}`}
+                            htmlFor="chk-physical-confirm"
+                          >
+                            <input
+                              id="chk-physical-confirm"
+                              type="checkbox"
+                              className="sr-only"
+                              checked={physicalConfirmed}
+                              onChange={(e) => onPhysicalConfirmChange(e.target.checked)}
+                            />
+                            <span className="capture-tile-icon" aria-hidden="true">
+                              {physicalConfirmed ? (
+                                <CheckCircle2 size={22} />
+                              ) : (
+                                <Wrench size={22} />
+                              )}
+                            </span>
+                            <span className="capture-tile-text">
+                              <span className="capture-tile-title">
+                                Confirmo prueba física realizada
+                              </span>
+                              <span className="capture-tile-sub">
+                                {physicalConfirmed
+                                  ? "Confirmación lista para este paso."
+                                  : "Toca aquí después de realizar la prueba física."}
+                              </span>
+                            </span>
+                          </label>
+                        )}
+
+                        <div>
+                          <label
+                            className={`capture-tile ${
+                              photoCheck
+                                ? photoCheck.isAcceptable
+                                  ? "done"
+                                  : "warn"
+                                : ""
+                            }`}
+                            htmlFor="inp-step-photo"
+                          >
+                            <input
+                              id="inp-step-photo"
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="sr-only"
+                              onChange={onPhotoPick}
+                            />
+                            <span className="capture-tile-icon" aria-hidden="true">
+                              <Camera size={22} />
+                            </span>
+                            <span className="capture-tile-text">
+                              <span className="capture-tile-title">
+                                {photoCheck
+                                  ? photoCheck.isAcceptable
+                                    ? "Foto lista · Tocar para repetir"
+                                    : "Foto insuficiente · Repetir"
+                                  : "Tomar foto del paño"}
+                              </span>
+                              <span className="capture-tile-sub" aria-live="polite">
+                                {photoCheck
+                                  ? photoCheck.isAcceptable
+                                    ? `${Math.round(photoCheck.sizeBytes / 1024)} KB · Buena nitidez`
+                                    : formatPhotoIssues(photoCheck.issues)
+                                  : "Usa buena luz y encuadra toda la zona."}
+                              </span>
+                            </span>
+                          </label>
+                          {photoCheck && (
+                            <div className="photo-preview-frame">
+                              <img
+                                src={photoCheck.previewUrl}
+                                alt={`${formatRoomName(activeCtrl.room_code, protocols)}, ${activeCtrl.title}, captura actual`}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="quick-chips-label">
+                          Notas rápidas (un toque, sin teclado)
+                        </span>
+                        <div className="chips-wrap">
+                          {catMeta.quickChips.map((chip) => {
+                            const active = inspectorText
+                              .toLowerCase()
+                              .includes(chip.toLowerCase());
+                            return (
+                              <button
+                                key={chip}
+                                type="button"
+                                className={`chip-btn ${active ? "active" : ""}`}
+                                aria-pressed={active}
+                                onClick={() => appendQuickChip(chip)}
+                              >
+                                {chip}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {!showNoteInput && !inspectorText ? (
+                          <button
+                            type="button"
+                            className="btn btn-compact btn-ghost"
+                            onClick={() => setShowNoteInput(true)}
+                          >
+                            <Plus size={15} />
+                            Escribir nota manual
+                          </button>
+                        ) : (
+                          <div className="field" style={{ marginTop: 8 }}>
+                            <label htmlFor="txt-inspector-note">
+                              Observación del inspector
+                            </label>
+                            <textarea
+                              id="txt-inspector-note"
+                              rows={2}
+                              value={inspectorText}
+                              onChange={(e) => onInspectorTextChange(e.target.value)}
+                              placeholder="Describe lo observado..."
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="thumb-decisions">
+                        <button
+                          type="button"
+                          className="btn btn-ok"
+                          onClick={() => handleActionAndReset("CONFORMANT")}
+                        >
+                          <CheckCircle2 size={20} />
+                          Conforme
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          onClick={() => handleActionAndReset("OBSERVED")}
+                        >
+                          <AlertTriangle size={20} />
+                          Hallazgo
+                        </button>
+                      </div>
+
+                      <div className="secondary-decisions">
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-ghost"
+                          onClick={() =>
+                            setSecondaryAction((prev) =>
+                              prev === "DEFERRED" ? null : "DEFERRED"
+                            )
+                          }
+                        >
+                          <Clock size={15} />
+                          Postergar paso
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-ghost"
+                          onClick={() =>
+                            setSecondaryAction((prev) =>
+                              prev === "NOT_APPLICABLE" ? null : "NOT_APPLICABLE"
+                            )
+                          }
+                        >
+                          <XCircle size={15} />
+                          No aplica
+                        </button>
+                      </div>
+
+                      {secondaryAction && (
+                        <div className="inline-drawer">
+                          <h3 style={{ marginBottom: 8 }}>
+                            {secondaryAction === "DEFERRED"
+                              ? "Motivo para postergar"
+                              : "Motivo obligatorio (No aplica)"}
+                          </h3>
+                          <div className="chips-wrap">
+                            {SECONDARY_REASON_CHIPS.map((chip) => (
+                              <button
+                                key={chip}
+                                type="button"
+                                className={`chip-btn ${
+                                  reasonText === chip ? "active" : ""
+                                }`}
+                                onClick={() => onReasonTextChange(chip)}
+                              >
+                                {chip}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="field">
+                            <label htmlFor="inp-reason">Detalle</label>
+                            <input
+                              id="inp-reason"
+                              value={reasonText}
+                              onChange={(e) => onReasonTextChange(e.target.value)}
+                              placeholder="Ej. sin agua en red / recinto cerrado"
+                            />
+                          </div>
+                          <div className="thumb-decisions" style={{ marginTop: 8 }}>
+                            <button
+                              type="button"
+                              className="btn btn-ghost"
+                              onClick={() => setSecondaryAction(null)}
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-warn"
+                              onClick={() => handleActionAndReset(secondaryAction)}
+                            >
+                              Confirmar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()
+              ) : (
+                <section className="card">
+                  <div className="empty-state">
+                    <span className="empty-state-icon" aria-hidden="true">
+                      <CheckCircle2 size={28} color="#15803d" />
+                    </span>
+                    <h2>Recorrido completo</h2>
+                    <p className="muted-text" style={{ margin: 0 }}>
+                      Todos los controles de {session.session.unit_id} quedaron
+                      evaluados.
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-block"
+                      style={{ marginTop: 12, minHeight: 54 }}
+                      onClick={onRequestReport}
+                    >
+                      <Send size={18} />
+                      Enviar informe completo al Encargado
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-block"
+                      onClick={() => setSubTab("resumen")}
+                    >
+                      Ver resumen de la visita
+                    </button>
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {subTab === "resumen" && (
+        <>
+          {!session ? (
+            <section className="card">
+              <div className="empty-state">
+                <span className="empty-state-icon" aria-hidden="true">
+                  <ClipboardList size={26} />
+                </span>
+                <h2>Sin visita activa</h2>
+                <p className="muted-text" style={{ margin: 0 }}>
+                  Inicia un recorrido guiado para ver métricas y mapa de pasos.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ marginTop: 8 }}
+                  onClick={() => setSubTab("recorrido")}
+                >
+                  Ir al recorrido
+                </button>
+              </div>
+            </section>
+          ) : (
+            <>
+              <section className="card">
+                <div className="row-between">
+                  <h2>Resumen · {session.session.unit_id}</h2>
+                  <span className="badge info">
+                    Protocolo v{session.session.protocol_version}
+                  </span>
+                </div>
+                <div className="metrics-grid">
+                  <div className="metric-box">
+                    <div className="metric-val">
+                      {session.metrics.completeness_label}
+                    </div>
+                    <div className="metric-lbl">Completitud</div>
+                  </div>
+                  <div className="metric-box">
+                    <div className="metric-val">
+                      {session.metrics.compliance_label}
+                    </div>
+                    <div className="metric-lbl">Cumplimiento</div>
+                  </div>
+                  <div className="metric-box">
+                    <div className="metric-val">
+                      {session.metrics.evaluated_e}/{session.metrics.applicable_a}
+                    </div>
+                    <div className="metric-lbl">Evaluados</div>
+                  </div>
+                  <div className="metric-box">
+                    <div className="metric-val">{session.metrics.pending_p}</div>
+                    <div className="metric-lbl">Pendientes</div>
+                  </div>
+                  <div className="metric-box">
+                    <div className="metric-val">{session.metrics.observed_o}</div>
+                    <div className="metric-lbl">Hallazgos</div>
+                  </div>
+                  <div className="metric-box">
+                    <div className="metric-val">
+                      {session.metrics.not_applicable_na}
+                    </div>
+                    <div className="metric-lbl">No aplica</div>
+                  </div>
+                </div>
+              </section>
+
+              <section className="card">
+                <h3>Pasos del recorrido ({session.controls.length})</h3>
+                <div className="step-list">
+                  {session.controls.map((ctrl) => (
+                    <button
+                      key={ctrl.instance_id}
+                      type="button"
+                      className="step-row"
+                      onClick={() => {
+                        onSelectControl(ctrl.instance_id);
+                        setSecondaryAction(null);
+                        setShowNoteInput(false);
+                        setSubTab("recorrido");
+                      }}
+                    >
+                      <div className="row-gap" style={{ minWidth: 0, flexWrap: "nowrap" }}>
+                        <span aria-hidden="true" style={{ flexShrink: 0 }}>
+                          {renderStateIcon(ctrl.control_state)}
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="step-row-title">{ctrl.title}</div>
+                          <div className="step-row-sub">
+                            {formatRoomName(ctrl.room_code, protocols)}
+                            {ctrl.deferred_reason ? ` · ${ctrl.deferred_reason}` : ""}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`badge ${renderStateBadgeClass(ctrl.control_state)}`}
+                      >
+                        {formatControlState(ctrl.control_state)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="card">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-block"
+                  style={{ minHeight: 54 }}
+                  onClick={onRequestReport}
+                >
+                  <Send size={18} />
+                  {session.metrics.pending_p === 0
+                    ? "Enviar informe completo al Encargado"
+                    : "Enviar informe parcial al Encargado"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-block"
+                  style={{ marginTop: 8 }}
+                  onClick={() => {
+                    onClearSession();
+                    setSubTab("recorrido");
+                  }}
+                >
+                  Cambiar a nueva visita
+                </button>
+              </section>
+            </>
+          )}
+
+          <section className="card">
+            <button
+              type="button"
+              className="accordion-btn"
+              aria-expanded={showOfflineTools}
+              onClick={() => setShowOfflineTools((prev) => !prev)}
+            >
+              <span className="row-gap">
+                <WifiOff size={18} />
+                Modo sin señal y sincronización
+              </span>
+              {showOfflineTools ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+            </button>
+            {showOfflineTools && (
+              <div style={{ marginTop: 12 }}>
+                <p className="muted-text" style={{ marginTop: 0 }}>
+                  {preloadedAt
+                    ? `Protocolo v${protocols?.protocol_version} guardado en el equipo.`
+                    : "Aún no hay precarga local en este dispositivo."}
+                  {" "}Operaciones pendientes en cola: <strong>{pendingOpsCount}</strong>.
+                </p>
+                {!assignment && (
+                  <div className="banner warn">
+                    Falta asignar Encargado de Obra en esta faena.
+                  </div>
+                )}
+                <div className="row-gap">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={onPrepareOffline}
+                    disabled={!online}
+                  >
+                    Preparar visita offline
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={onSyncOutbox}
+                    disabled={!online}
+                  >
+                    <RefreshCw size={16} />
+                    Sincronizar ahora
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      <nav className="bottom-nav" aria-label="Navegación Inspector">
+        <div className="bottom-nav-inner">
+          <button
+            type="button"
+            className={`nav-item ${subTab === "recorrido" ? "active" : ""}`}
+            onClick={() => setSubTab("recorrido")}
+          >
+            <ClipboardList size={20} />
+            <span>Recorrido</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${subTab === "resumen" ? "active" : ""}`}
+            onClick={() => setSubTab("resumen")}
+          >
+            <FileCheck2 size={20} />
+            <span>Resumen</span>
+            {session && session.metrics.pending_p > 0 && (
+              <span className="nav-badge">{session.metrics.pending_p}</span>
+            )}
+          </button>
+        </div>
+      </nav>
+    </div>
+  );
+}

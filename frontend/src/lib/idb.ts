@@ -1,6 +1,10 @@
 import type { ProtocolsPayload, QueuedOperation, SessionSnapshot, SiteAssignment } from "../types";
 
-const DB_NAME = "aguila_offline_v1";
+let DB_NAME = "aguila_offline_v1";
+
+export function selectOfflineStore(scope: string) {
+  DB_NAME = scope ? "aguila_offline_v1:" + scope : "aguila_offline_v1";
+}
 const DB_VERSION = 1;
 
 function openDb(): Promise<IDBDatabase> {

@@ -52,6 +52,7 @@ def _hollow_wav() -> bytes:
 def test_seed_scorecards_cover_all_certainty_profiles(tmp_path: Path) -> None:
     """Verifica N<5 insuficiente, N>=15 RECONTRATAR, MEDIA CON_CONDICIONES y NO_RECONTRATAR."""
     settings = AppSettings(
+        development=True,
         db_path=tmp_path / "seed.db",
         evidence_dir=tmp_path / "evidence",
         protocols_path=REPO_ROOT / "config" / "inspection_protocols.yaml",
@@ -82,6 +83,7 @@ def test_seed_scorecards_cover_all_certainty_profiles(tmp_path: Path) -> None:
 def test_vertical_slice_tap_to_block_close_and_report(tmp_path: Path) -> None:
     """Corte vertical completo en DEPTO-402 desde audio hueco hasta cierre y acta."""
     settings = AppSettings(
+        development=True,
         db_path=tmp_path / "slice.db",
         evidence_dir=tmp_path / "evidence",
         protocols_path=REPO_ROOT / "config" / "inspection_protocols.yaml",
@@ -123,7 +125,7 @@ def test_vertical_slice_tap_to_block_close_and_report(tmp_path: Path) -> None:
         assert b1["unit_handover_status"] == "BLOCKED_FOR_HANDOVER"
         assert b1["observation"]["contract_code"] == "CT-2026-014"
         assert "4.2" in b1["observation"]["clause_ref"]
-        assert b1["observation"]["delivery_status"] == "ALERT_SENT"
+        assert b1["observation"]["delivery_status"] == "LOCAL_ONLY"
 
         # Idempotencia al reenviar mismo observation_id.
         r2 = client.post(
