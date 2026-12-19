@@ -1,0 +1,27 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://patient-bacterial-currently-proven.trycloudflare.com/api/:path*"
+    },
+    {
+      "source": "/app",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/app/:path*",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    }
+  ]
+}
