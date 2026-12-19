@@ -86,6 +86,8 @@ def test_agent_turn_normative_query_finding_and_safety_guardrail(tmp_path: Path)
     ric_body = q_ric.json()
     assert any(c["rule_id"] == "RIC-E04" for c in ric_body["citations"])
     assert ric_body["safety_notice"] and "tablero" in ric_body["safety_notice"].lower()
+    # Citar normativa en borrador (RIC) agrega el aviso del examen normativo de referencia.
+    assert ric_body["aviso_normativo"] and "RIC" in ric_body["aviso_normativo"]
 
     # Hallazgo siempre exige confirmación humana
     q_find = client.post(

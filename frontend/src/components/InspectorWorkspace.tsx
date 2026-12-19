@@ -149,6 +149,7 @@ export function InspectorWorkspace({
     Array<{ rule_id: string; source: string; article: string; snippet: string; is_draft: boolean }>
   >([]);
   const [copilotSafetyNotice, setCopilotSafetyNotice] = useState<string | null>(null);
+  const [copilotNormNotice, setCopilotNormNotice] = useState<string | null>(null);
   const [copilotResume, setCopilotResume] = useState<string | null>(null);
   const [copilotEngine, setCopilotEngine] = useState<string | null>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
@@ -199,6 +200,7 @@ export function InspectorWorkspace({
     setCopilotReply(null);
     setCopilotCitations([]);
     setCopilotSafetyNotice(null);
+    setCopilotNormNotice(null);
     setCopilotResume(null);
     setCopilotEngine(null);
   }
@@ -222,10 +224,12 @@ export function InspectorWorkspace({
     resume_prompt?: string | null;
     engine?: string;
     safety_notice?: string | null;
+    aviso_normativo?: string | null;
   }) {
     setCopilotReply(data.speech_reply);
     setCopilotCitations(data.citations ?? []);
     setCopilotSafetyNotice(data.safety_notice ?? null);
+    setCopilotNormNotice(data.aviso_normativo ?? null);
     setCopilotResume(data.resume_prompt ?? null);
     setCopilotEngine(data.engine ?? null);
     onSpeakPrompt(data.speech_reply);
@@ -425,6 +429,7 @@ export function InspectorWorkspace({
 
     setPendingVoiceOutcome(null);
     setCopilotSafetyNotice(null);
+    setCopilotNormNotice(null);
 
     if (
       online &&
@@ -1089,6 +1094,12 @@ export function InspectorWorkspace({
                                 <span>{c.snippet}</span>
                               </div>
                             ))}
+                            {copilotNormNotice && (
+                              <p className="copilot-norm-notice">
+                                <strong>Examen normativo de referencia.</strong>{" "}
+                                {copilotNormNotice}
+                              </p>
+                            )}
                           </div>
                         )}
                         {copilotResume && (

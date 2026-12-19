@@ -1,11 +1,13 @@
-"""Consulta de solo lectura del catálogo normativo (OGUC) en Postgres.
+"""Consulta de solo lectura del catálogo normativo (OGUC, RIC, RIDAA, DS 50) en Postgres.
 
-El esquema vive en ``supabase/migrations/20261219015400_normativa_oguc_borrador.sql``.
+El esquema vive en ``supabase/migrations/20261219015400_normativa_oguc_borrador.sql``;
+las migraciones ``*_normativa_*.sql`` posteriores agregan RIC, RIDAA y DS 50.
 
 Reglas de uso:
 - Por defecto solo se leen reglas validadas (vista ``normativa.reglas_operativas``).
-- El modo ``demo`` lee los borradores y marca toda la respuesta como ficticia:
-  no sirve para inspecciones reales hasta que un profesional valide las reglas.
+- El modo ``demo`` es un examen normativo de referencia: lee los borradores y
+  marca toda la respuesta como ficticia. No es dictamen ni sirve para
+  inspecciones reales hasta que un profesional valide las reglas.
 - Este módulo nunca escribe: no hay INSERT/UPDATE/DELETE y la sesión se abre
   en solo lectura. El cambio a ``validada`` se hace fuera de la app, por un
   usuario autorizado que registra ``revisado_por`` y ``revisado_en``.
@@ -20,6 +22,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Literal
 
 from fastapi import APIRouter, HTTPException, Query
+
+from aguila.domain.normativa_catalog import AVISO_EXAMEN_NORMATIVO, ETIQUETA_EXAMEN_NORMATIVO
 
 Modo = Literal["operativa", "demo"]
 
@@ -46,11 +50,9 @@ SQL_REGLAS_BORRADOR_DEMO = (
     " WHERE estado = 'borrador' AND objeto = ANY(%s) ORDER BY id, revision"
 )
 
-AVISO_DEMO = (
-    "DEMO FICTICIA: reglas OGUC en estado borrador, extraídas de forma parcial y "
-    "sin revisión profesional. No sirven para inspecciones reales ni certifican "
-    "cumplimiento."
-)
+# El modo demo es un examen normativo de referencia: borradores de OGUC, RIC,
+# RIDAA y DS 50. El texto vive en el dominio para que el copiloto use el mismo.
+AVISO_DEMO = AVISO_EXAMEN_NORMATIVO
 
 _OBJETO_VALIDO = re.compile(r"^[a-z0-9_]{1,64}$")
 MAX_OBJETOS = 20
@@ -106,6 +108,7 @@ def consultar_reglas(conn: Any, objetos: Iterable[str], modo: Modo = "operativa"
     return {
         "modo": modo,
         "ficticia": demo,
+        "etiqueta": ETIQUETA_EXAMEN_NORMATIVO if demo else None,
         "aviso": AVISO_DEMO if demo else None,
         "objetos": lista,
         "reglas": reglas,

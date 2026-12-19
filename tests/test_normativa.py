@@ -1,4 +1,5 @@
-"""Catálogo normativo OGUC: solo lectura, borradores solo en demo ficticia."""
+"""Catálogo normativo (OGUC, RIC, RIDAA, DS 50): solo lectura, borradores solo en el
+examen normativo de referencia (modo demo)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from aguila.domain.normativa_catalog import NormativeCatalog
 from aguila.backend.normativa import (
     AVISO_DEMO,
     SQL_REGLAS_BORRADOR_DEMO,
@@ -24,6 +26,12 @@ MIGRACIONES = REPO_ROOT / "supabase/migrations"
 MIGRACION = MIGRACIONES / "20261219015400_normativa_oguc_borrador.sql"
 # Todas las fuentes del catálogo (OGUC, RIC, RIDAA...) comparten el esquema normativa.
 MIGRACIONES_NORMATIVA = sorted(MIGRACIONES.glob("*_normativa_*.sql"))
+# Las migraciones de correcciones pueden ajustar metadatos y retirar revisiones; el resto
+# solo agrega borradores.
+MIGRACIONES_CORRECCIONES = [m for m in MIGRACIONES_NORMATIVA if "_normativa_correcciones_" in m.name]
+MIGRACIONES_SOLO_AGREGAN = [
+    m for m in MIGRACIONES_NORMATIVA[1:] if m not in MIGRACIONES_CORRECCIONES
+]
 
 
 class _FakeCursor:
@@ -74,7 +82,7 @@ def test_migraciones_oguc_en_orden():
     assert len(nombres) >= 3
 
 
-@pytest.mark.parametrize("migracion", MIGRACIONES_NORMATIVA[1:], ids=lambda m: m.name)
+@pytest.mark.parametrize("migracion", MIGRACIONES_SOLO_AGREGAN, ids=lambda m: m.name)
 def test_migraciones_posteriores_solo_agregan_borradores(migracion: Path):
     sql = migracion.read_text(encoding="utf-8")
     assert not re.search(r"\b(UPDATE|DELETE|DROP|ALTER|TRUNCATE)\b", sql, re.IGNORECASE)
@@ -86,6 +94,42 @@ def test_migraciones_posteriores_solo_agregan_borradores(migracion: Path):
     vistas = re.findall(r"CREATE OR REPLACE VIEW (normativa\.\w+)", sql)
     if vistas:
         assert sql.count("normativa.reglas_operativas") >= len(vistas)
+
+
+@pytest.mark.parametrize("migracion", MIGRACIONES_CORRECCIONES, ids=lambda m: m.name)
+def test_migraciones_correcciones_no_validan_ni_borran(migracion: Path):
+    sql = migracion.read_text(encoding="utf-8")
+    sin_comentarios = re.sub(r"--[^\n]*", "", sql)
+    assert not re.search(r"\b(DELETE|DROP|ALTER|TRUNCATE)\b", sin_comentarios, re.IGNORECASE)
+    assert "'validada'" not in sin_comentarios
+    # Los UPDATE sobre reglas solo pueden retirar revisiones en borrador.
+    for update in re.findall(r"UPDATE\s+normativa\.reglas\b.*?;", sin_comentarios, re.I | re.S):
+        assert "estado = 'retirada'" in update and "estado = 'borrador'" in update
+
+
+def test_ric11_con_fecha_de_vigencia():
+    sql = "\n".join(m.read_text(encoding="utf-8") for m in MIGRACIONES_CORRECCIONES)
+    assert "33.877" in sql and "DATE '2021-07-12'" in sql
+    assert "WHERE id = 'RIC11-SEC-2026-12-19'" in sql
+
+
+def test_catalogo_usa_ultima_revision_de_oguc_a21():
+    regla = NormativeCatalog.from_migrations_dir(MIGRACIONES).get("OGUC-A21")
+    assert regla is not None and regla.revision == 2
+    assert "mínimo 3,5 cm, sin máximo" in regla.requisito
+    assert "incompleto" not in regla.requisito
+
+
+def test_encabezados_nombran_migraciones_del_repo():
+    for migracion in MIGRACIONES_NORMATIVA:
+        sql = migracion.read_text(encoding="utf-8")
+        assert "_postgres.sql" not in sql, migracion.name
+
+
+def test_aviso_demo_es_examen_normativo():
+    for fuente in ("OGUC", "RIC", "RIDAA", "DS 50"):
+        assert fuente in AVISO_DEMO
+    assert "referencia" in AVISO_DEMO.lower() and "dictamen" in AVISO_DEMO.lower()
 
 
 def test_modo_operativo_usa_solo_vista_validada_y_parametros():
@@ -104,6 +148,7 @@ def test_modo_demo_marca_ficticia():
     out = consultar_reglas(conn, ["lavamanos"], "demo")
     assert conn.log[0][0] == SQL_REGLAS_BORRADOR_DEMO
     assert out["ficticia"] is True and out["aviso"] == AVISO_DEMO
+    assert out["etiqueta"] == "Examen normativo de referencia"
     assert out["reglas"][0]["estado"] == "borrador"
 
 
