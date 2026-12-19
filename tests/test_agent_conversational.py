@@ -142,3 +142,18 @@ def test_reconcile_remote_action_promotes_explicit_finding_and_keeps_normative_q
         "NONE",
         {},
     ) == ("MARK_CONFORMANT", {})
+
+
+def test_sanitize_speech_reply_strips_leaked_action_tags() -> None:
+    from aguila.backend.agent import _sanitize_speech_reply
+
+    leaked = (
+        "Se observa una palmeta soplada en el muro de ducha, lo cual constituye un hallazgo. "
+        "Acción: OPEN_FINDING, nota: Palmeta soplada en muro ducha."
+    )
+    assert _sanitize_speech_reply(leaked) == (
+        "Se observa una palmeta soplada en el muro de ducha, lo cual constituye un hallazgo."
+    )
+
+    clean = "La tolerancia para palmetas sopladas o con oquedad es cero."
+    assert _sanitize_speech_reply(clean) == clean

@@ -143,6 +143,18 @@ def _reconcile_remote_action(
     return action, updated_args
 
 
+def _sanitize_speech_reply(text: str) -> str:
+    """Elimina etiquetas internas de acción/nota que el LLM pequeño filtre al TTS."""
+    raw = text.strip()
+    cleaned = re.sub(
+        r"(?is)\s*(?:acci[oó]n|action)\s*:\s*[A-Z_]+.*$",
+        "",
+        raw,
+    )
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned or raw
+
+
 def _apply_safety_guardrails(response: AgentTurnResponse) -> AgentTurnResponse:
     """Fuerza invariantes de seguridad y confirmación humana tras cualquier motor."""
     updates: dict[str, Any] = {}
@@ -316,7 +328,7 @@ class ConversationalAgentService:
             raw_content = message.get("content", "")
             parsed = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
             slim = RemoteLlmReply.model_validate(parsed)
-            reply_text = slim.speech_reply.strip()
+            reply_text = _sanitize_speech_reply(slim.speech_reply)
             if not reply_text or "requires_confirmation" in reply_text.lower():
                 return None
             args = {"note": slim.note.strip()} if slim.note.strip() else {}
