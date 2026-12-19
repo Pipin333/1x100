@@ -162,6 +162,7 @@ export interface Observation {
     rationale: string;
     reviewed_at: string;
   } | null;
+  remediation_decision?: RemediationDecision | null;
 }
 
 export interface ReportVersion {
@@ -247,4 +248,102 @@ export interface QueuedOperation {
   captured_at_local: string;
   sync_state: SyncState;
   last_error?: string;
+}
+
+// --- Agente de soluciones y planificación (estimados de referencia) ---
+
+export interface RemediationOptionSummary {
+  costo_total_clp: number;
+  duracion_horas_trabajo: number;
+  termino_estimado: string;
+  cumple_plazo_contractual: boolean | null;
+  holgura_horas: number | null;
+}
+
+export interface RemediationOption {
+  option_id: string;
+  titulo: string;
+  descripcion: string;
+  cuando_conviene: string;
+  riesgos: string[];
+  recomendada: boolean;
+  justificacion: string;
+  resumen: RemediationOptionSummary;
+}
+
+export interface RemediationProposal {
+  observation_id: string;
+  hallazgo_tipo: string;
+  fuente: "PLAYBOOK" | "PLANTILLA_GENERICA";
+  opciones: RemediationOption[];
+  recomendacion_id: string;
+  motivo_recomendacion: string;
+  plazo_contractual_vence: string | null;
+  aviso: string;
+  engine: "REMOTE_LLM" | "DETERMINISTIC_FALLBACK";
+}
+
+export interface RemediationLine {
+  tipo: "HUMANO" | "TECNICO" | "INFRAESTRUCTURA";
+  descripcion: string;
+  unidad: string;
+  cantidad: number;
+  precio_unitario_clp: number;
+  subtotal_clp: number;
+}
+
+export interface RemediationTask {
+  tarea_id: string;
+  nombre: string;
+  recurso: string;
+  tipo: "TRABAJO" | "ESPERA";
+  horas: number;
+  inicio: string;
+  termino: string;
+  depende_de: string[];
+}
+
+export interface RemediationPlan {
+  observation_id: string;
+  option_id: string;
+  titulo: string;
+  resumen: string;
+  recursos: {
+    humanos: RemediationLine[];
+    tecnicos: RemediationLine[];
+    infraestructura: RemediationLine[];
+  };
+  presupuesto: {
+    moneda: string;
+    partidas: RemediationLine[];
+    costo_directo_clp: number;
+    gastos_generales_pct: number;
+    gastos_generales_clp: number;
+    contingencia_pct: number;
+    contingencia_clp: number;
+    total_clp: number;
+    cargo_sugerido: string;
+  };
+  programacion: {
+    zona_horaria: string;
+    inicio: string;
+    termino: string;
+    horas_trabajo: number;
+    tareas: RemediationTask[];
+    plazo_contractual_vence: string | null;
+    cumple_plazo_contractual: boolean | null;
+    holgura_horas: number | null;
+    alerta: string | null;
+  };
+  aviso: string;
+}
+
+export interface RemediationDecision {
+  option_id: string;
+  chosen_by: string;
+  chosen_role: string;
+  chosen_at: string;
+  rationale: string;
+  engine: "REMOTE_LLM" | "DETERMINISTIC_FALLBACK";
+  plan: RemediationPlan;
 }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -280,6 +280,8 @@ class ObservationRecord(BaseModel):
     # Examen normativo de referencia al momento del hallazgo y su revisión humana.
     normative_checks: list[dict[str, object]] = Field(default_factory=list)
     normative_review: dict[str, object] | None = None
+    # Plan de solución elegido por una persona (ver aguila/domain/remediation.py).
+    remediation_decision: dict[str, Any] | None = None
 
 
 class ControlInstance(BaseModel):

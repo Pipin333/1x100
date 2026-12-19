@@ -13,6 +13,7 @@ MANAGER_ROUTES = {
     "/api/v1/manager/inbox", "/api/v1/reports/reception",
     "/api/v1/observations/{observation_id}/review",
     "/api/v1/observations/{observation_id}/close",
+    "/api/v1/observations/{observation_id}/remediation/plan",
 }
 
 
