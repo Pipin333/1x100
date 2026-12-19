@@ -1,0 +1,36 @@
+name: Sync upstream hack-cchc-2026/1x100
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Sync main from hack-cchc-2026/1x100
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/hack-cchc-2026/1x100.git
+          git fetch upstream main
+          UPSTREAM_SHA="$(git rev-parse upstream/main)"
+          if [ -f .last-upstream-sha ] && [ "$(cat .last-upstream-sha)" = "$UPSTREAM_SHA" ]; then
+            echo "Already synced with $UPSTREAM_SHA"
+            exit 0
+          fi
+          cp .github/workflows/sync-upstream.yml /tmp/sync-upstream.yml
+          git reset --hard upstream/main
+          mkdir -p .github/workflows
+          cp /tmp/sync-upstream.yml .github/workflows/sync-upstream.yml
+          printf '%s\n' "$UPSTREAM_SHA" > .last-upstream-sha
+          git add .github/workflows/sync-upstream.yml .last-upstream-sha
+          git commit -m "chore(mirror): sync with hack-cchc-2026/1x100@$(git rev-parse --short upstream/main)"
+          git push --force origin main
