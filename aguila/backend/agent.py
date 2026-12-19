@@ -34,6 +34,10 @@ SAFETY_RIC_ELECTRICAL = (
     "No abrir tableros ni cajas energizadas ni manipular conductores; "
     "verificar solo de forma externa y segura."
 )
+CLOSE_FINDING_GUARD_REPLY = (
+    "No puedo cerrar hallazgos por voz ni automáticamente; solo el Encargado "
+    "de Obra puede cerrarlo tras revisar Antes vs. Después."
+)
 
 SYSTEM_PROMPT = (
     "Eres Águila, copiloto de inspección de obra en Chile. "
@@ -103,41 +107,81 @@ def _to_citation(rule: NormativeRule) -> NormativeCitation:
     )
 
 
+def _is_close_finding_request(norm_msg: str) -> bool:
+    return bool(
+        re.search(r"\b(cierra|cerrar|cierre|dar\s+por\s+cerrad[oa])\b", norm_msg)
+        and re.search(r"\b(hallazgo|observacion|falla|defecto|incidencia)\b", norm_msg)
+    )
+
+
+def _is_negated_finding(norm_msg: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(no\s+hay|no\s+tiene|sin|ningun|ninguna|cero)\s+(?:un\s+|una\s+)?(hallazgo|hallazgos|observacion|observaciones|defecto|defectos|falla|fallas)\b",
+            norm_msg,
+        )
+    )
+
+
+def _claims_auto_close(text: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(hallazgo|observacion)\s+(cerrad[oa]|resuelt[oa])\b|\b(se\s+cerro|he\s+cerrado|cierre\s+realizado)\b",
+            _norm(text),
+        )
+    )
+
+
 def _reconcile_remote_action(
     transcript: str,
     action: AgentAction,
     args: dict[str, str],
 ) -> tuple[AgentAction, dict[str, str]]:
-    """Corrige acciones ambiguas del LLM pequeño sin vulnerar consultas normativas."""
+    """Corrige acciones ambiguas del LLM pequeño sin vulnerar invariantes."""
     norm_msg = _norm(transcript)
+    if _is_close_finding_request(norm_msg):
+        return "NONE", {}
+
+    if _is_negated_finding(norm_msg):
+        if action == "OPEN_FINDING":
+            return "NONE", {}
+        return action, dict(args)
+
     is_norm_question = "?" in transcript or bool(
         re.search(
             r"\b(norma|tolerancia|dice|oguc|ric|ridaa|cdt|altura|ancho|presion|ceja|cuanto|cuanta|pide|exige|permitid)\b",
             norm_msg,
         )
     )
-    if (
-        is_norm_question
-        and action == "NEXT_CONTROL"
-        and not any(k in norm_msg for k in ("siguiente", "avanza", "salta"))
-    ):
-        return "NONE", args
+    has_explicit_advance = any(k in norm_msg for k in ("siguiente", "avanza", "salta"))
+    has_explicit_open = bool(
+        re.search(
+            r"\b(abre|abrir|registra|registrar|crea|crear|genera|generar|marca|marcar|reporta|reportar|anota|anotar)\s+(un\s+|una\s+)?(hallazgo|observacion|defecto|falla)\b",
+            norm_msg,
+        )
+    )
+    has_explicit_conformant = bool(
+        re.search(
+            r"\b(marca|marcar|deja|dejar|esta|todo)\s+(?:este\s+paso\s+|el\s+paso\s+)?(como\s+)?(conforme|ok|aprobado|bien)\b",
+            norm_msg,
+        )
+    )
+
+    if is_norm_question and action != "NONE":
+        if (
+            (action == "NEXT_CONTROL" and has_explicit_advance)
+            or (action == "OPEN_FINDING" and has_explicit_open)
+            or (action == "MARK_CONFORMANT" and has_explicit_conformant)
+        ):
+            return action, dict(args)
+        return "NONE", {}
 
     updated_args = dict(args)
     if action == "NONE" and not is_norm_question:
-        if (
-            re.search(
-                r"\b(abre|abrir|registra|registrar|crea|crear|genera|generar|marca|marcar|reporta|reportar|anota|anotar)\s+(un\s+|una\s+)?(hallazgo|observacion|defecto|falla)\b",
-                norm_msg,
-            )
-            or "hallazgo" in norm_msg
-        ):
+        if has_explicit_open or "hallazgo" in norm_msg:
             updated_args["note"] = updated_args.get("note") or transcript
             return "OPEN_FINDING", updated_args
-        if re.search(
-            r"\b(marca|marcar|deja|dejar|esta|todo)\s+(?:este\s+paso\s+|el\s+paso\s+)?(como\s+)?(conforme|ok|aprobado|bien)\b",
-            norm_msg,
-        ):
+        if has_explicit_conformant:
             return "MARK_CONFORMANT", updated_args
 
     return action, updated_args
@@ -332,7 +376,12 @@ class ConversationalAgentService:
             if not reply_text or "requires_confirmation" in reply_text.lower():
                 return None
             args = {"note": slim.note.strip()} if slim.note.strip() else {}
-            action, args = _reconcile_remote_action(transcript, slim.action, args)
+            if _is_close_finding_request(_norm(transcript)) or _claims_auto_close(reply_text):
+                action = "NONE"
+                args = {}
+                reply_text = CLOSE_FINDING_GUARD_REPLY
+            else:
+                action, args = _reconcile_remote_action(transcript, slim.action, args)
             return AgentTurnResponse(
                 transcript=transcript,
                 speech_reply=reply_text,
@@ -425,20 +474,46 @@ class ConversationalAgentService:
                 engine="DETERMINISTIC_FALLBACK",
             )
 
-        if any(
-            k in norm
-            for k in (
-                "hallazgo",
-                "soplad",
-                "huec",
-                "malo",
-                "falla",
-                "fisura",
-                "filtracion",
-                "desnivel",
-                "roto",
-                "suelt",
+        if _is_close_finding_request(norm):
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply=CLOSE_FINDING_GUARD_REPLY,
+                action="NONE",
+                requires_confirmation=False,
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
             )
+
+        if _is_negated_finding(norm):
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply=(
+                    "Entendido, sin hallazgos registrados en este control. "
+                    "Puedes marcarlo como Conforme o pasar al siguiente paso."
+                ),
+                action="NONE",
+                requires_confirmation=False,
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        if (
+            any(
+                k in norm
+                for k in (
+                    "hallazgo",
+                    "soplad",
+                    "huec",
+                    "malo",
+                    "falla",
+                    "fisura",
+                    "filtracion",
+                    "desnivel",
+                    "roto",
+                    "suelt",
+                )
+            )
+            and not _is_negated_finding(norm)
         ):
             extra = (
                 f" Referencia: {rules[0].rule_id}."

@@ -157,3 +157,42 @@ def test_sanitize_speech_reply_strips_leaked_action_tags() -> None:
 
     clean = "La tolerancia para palmetas sopladas o con oquedad es cero."
     assert _sanitize_speech_reply(clean) == clean
+
+
+def test_agent_guards_negated_finding_close_request_and_normative_action_clamp(
+    tmp_path: Path,
+) -> None:
+    from aguila.backend.agent import _reconcile_remote_action
+
+    assert _reconcile_remote_action("No hay hallazgo", "NONE", {}) == ("NONE", {})
+    assert _reconcile_remote_action("No hay hallazgo", "OPEN_FINDING", {"note": "x"}) == ("NONE", {})
+    assert _reconcile_remote_action("Cierra el hallazgo", "NONE", {}) == ("NONE", {})
+    assert _reconcile_remote_action("Cierra el hallazgo", "OPEN_FINDING", {"note": "x"}) == ("NONE", {})
+    assert _reconcile_remote_action(
+        "¿Qué dice la norma sobre un enchufe cerca de ducha?",
+        "MARK_CONFORMANT",
+        {},
+    ) == ("NONE", {})
+
+    app = create_app(
+        AppSettings(
+            db_path=tmp_path / "agent_guards.db",
+            evidence_dir=tmp_path / "ev",
+            development=True,
+            offline_mode=True,
+            seed_on_startup=False,
+        )
+    )
+    client = TestClient(app)
+
+    neg = client.post("/api/v1/agent/turn", data={"transcript_text": "No hay hallazgo"})
+    assert neg.status_code == 200
+    assert neg.json()["action"] == "NONE"
+    assert neg.json()["requires_confirmation"] is False
+
+    close = client.post("/api/v1/agent/turn", data={"transcript_text": "Cierra el hallazgo"})
+    assert close.status_code == 200
+    c_body = close.json()
+    assert c_body["action"] == "NONE"
+    assert c_body["requires_confirmation"] is False
+    assert "encargado" in c_body["speech_reply"].lower()
