@@ -16,10 +16,10 @@ import sys
 import tempfile
 import wave
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
 
@@ -123,19 +123,46 @@ def run_demo(url: str | None = None, observation_id: str | None = None, verbose:
 
         creado_en = datetime.fromisoformat(obs["created_at"])
         plazo = creado_en + timedelta(hours=obs["sla_hours"])
+        try:
+            chile_tz: Any = ZoneInfo("America/Santiago")
+        except ZoneInfoNotFoundError:
+            chile_tz = timezone(timedelta(hours=-3))
         say("\n3) Plazo y bloqueo")
-        say(f"   Plazo de corrección: {obs['sla_hours']} h (vence {plazo.astimezone(ZoneInfo('America/Santiago')):%d-%m-%Y %H:%M} hora de Chile)")
+        say(f"   Plazo de corrección: {obs['sla_hours']} h (vence {plazo.astimezone(chile_tz):%d-%m-%Y %H:%M} hora de Chile)")
         say(f"   Unidad: {creado['unit_handover_status']} · aviso: {obs['delivery_status']}")
 
-        say("\n4) Cierre con foto antes/después")
-        cierre = _ok(
+        say("\n4a) Evidencia de cierre (foto antes/después — no cierra sola)")
+        evidencia_cierre = _ok(
             client.post(
                 f"/api/v1/observations/{obs_id}/close",
                 data={"closure_note": NOTA_CIERRE},
                 files={"photo": ("despues.jpg", FOTO_DESPUES.read_bytes(), "image/jpeg")},
             )
         )
-        say(f"   {cierre['observation']['status']} — {cierre['verification']['notes']}")
+        say(
+            f"   {evidencia_cierre['observation']['status']} "
+            f"({evidencia_cierre['observation']['review_status']}) — "
+            f"{evidencia_cierre['verification']['notes']}"
+        )
+        say(f"   Unidad tras foto posterior: {evidencia_cierre['unit_handover_status']}")
+
+        say("\n4b) Decisión humana autorizada del encargado de obra")
+        cierre = _ok(
+            client.post(
+                f"/api/v1/observations/{obs_id}/review",
+                headers={"X-Actor-Role": "SITE_MANAGER"},
+                json={
+                    "decision": "APPROVE_CLOSE",
+                    "actor_id": "Rodrigo Morales (Jefe de Terreno)",
+                    "actor_role": "SITE_MANAGER",
+                    "rationale": "Evidencia antes/después revisada conforme a Manual CDT.",
+                },
+            )
+        )
+        say(
+            f"   {cierre['observation']['status']} "
+            f"({cierre['observation']['review_status']})"
+        )
         say(f"   Unidad: {cierre['unit_handover_status']}")
 
         say("\n5) Índice del subcontratista")
@@ -151,6 +178,7 @@ def run_demo(url: str | None = None, observation_id: str | None = None, verbose:
         "tap": tap,
         "created": creado,
         "deadline": plazo.isoformat(),
+        "closure_evidence": evidencia_cierre,
         "closure": cierre,
         "scorecard": card,
     }
