@@ -13,6 +13,13 @@ En la primera versión (cámaras CCTV + drones para seguridad), detectamos junto
 
 El pivote **Águila 2.0** elimina toda fricción de hardware: usa el único dispositivo que ya está en el **100% de las faenas** —el celular del inspector— y se enfoca en el **eslabón roto** entre terreno, calidad, Estados de Pago y recontratación de subcontratistas.
 
+### 1.1 Alcance acotado (18-12-2026)
+
+La versión completa quedó demasiado grande para demostrarse bien en el hackathon. El problema se fija en **la gestión tardía y poco trazable de los hallazgos de terminaciones**, y la demo se limita a **un flujo completo en un baño**: hallazgo → responsable y cláusula → plazo → cierre con foto antes/después → índice del subcontratista. VLM, retención automática de Estado de Pago, otros recintos y drones pasan al roadmap.
+
+- Problema para el pitch: [PROBLEMA_PITCH.md](PROBLEMA_PITCH.md)
+- Fundamentación detallada, evidencia y supuestos: [FUNDAMENTACION_PROBLEMA.md](FUNDAMENTACION_PROBLEMA.md)
+
 ---
 
 ## 2. Evidencia Empírica de la Obra Chilena (Datos Verificados)
@@ -27,7 +34,7 @@ El pivote **Águila 2.0** elimina toda fricción de hardware: usa el único disp
 | **Marco legal — Art. 18 LGUC** | Ley Nº 20.016 fija responsabilidad estricta: **3 años** terminaciones (desde inscripción CBR), **5 años** instalaciones/elementos constructivos (desde Recepción DOM) y **10 años** estructura (desde DOM), con **derecho a repetir** contra subcontratistas. | BCN / Leyes de Chile |
 | **Estándar técnico — Manual CDT** | **Manual de Tolerancias para Edificaciones, 3ª Edición (mayo 2018, Doc. Técnico Nº 42)**: **tolerancia 0** para cerámicas sopladas/con oquedad; criterios estrictos para sellos, pinturas y alineamientos. | CDT / CChC |
 
-*(Nota de rigor: no existe encuesta pública 2024–2026 con un % único de “costo directo perdido en no-calidad” ni de “% exacto de obras que usan WhatsApp” o “malos subcontratistas recontratados”; este documento usa únicamente las cifras verificadas arriba.)*
+*(Referencia adicional de `origin/main` en [FUNDAMENTACION_PROBLEMA.md](FUNDAMENTACION_PROBLEMA.md): en EE. UU. el 48% de los retrabajos se atribuye a mala comunicación e información deficiente, PlanGrid/FMI 2018. Nota de rigor: no existe encuesta pública 2024–2026 con un % único de “costo directo perdido en no-calidad” ni de “% exacto de obras que usan WhatsApp” o “malos subcontratistas recontratados”.)*
 
 ---
 
@@ -78,9 +85,9 @@ El pivote **Águila 2.0** elimina toda fricción de hardware: usa el único disp
 
 ### Problema
 ```text
-En edificación en altura en Chile, el 22% de las partidas controladas en terminaciones requiere retrabajo (Matrix/CChC 2020), donde la subcontratación alcanza 50%-70%. Esos defectos quedan como costos ocultos y explotan tras la entrega: el 90%-91% de los proyectos inmobiliarios registra fallas críticas en 3 años y el 80%-82% de los reclamos ocurre en los primeros 12 meses (PlanOK Chile), liderados por pisos/cerámicas, puertas, ventanas, muros y cielos.
+En la etapa de terminaciones en Chile, el problema no es solo detectar fallas: es cerrar y recordar. El 22% de las partidas controladas en terminaciones requiere retrabajo (Matrix/CChC 2020), donde la subcontratación alcanza 50%-70%. Esos defectos quedan en WhatsApp y planillas por proyecto, sin responsable, plazo ni evidencia de reparación, y explotan tras la entrega: el 90%-91% de los proyectos inmobiliarios registra fallas críticas en 3 años y el 80%-82% de los reclamos ocurre en los primeros 12 meses (PlanOK Chile).
 
-El problema no es solo la falta de checklists digitales (ya existen Calidad Cloud, Foco en Obra o iConstruye). Existen 3 fugas abiertas: (1) inspección desigual y lenta en terreno (33%-41% principiantes digitales; 85% usa Excel en planificación); (2) calidad desconectada de la cláusula específica de contrato antes de pagar; y (3) amnesia entre obras agravada por ~50% de rotación anual (INE), que debilita licitaciones y el derecho a repetir bajo el Art. 18 de la LGUC (3 años terminaciones, 5 instalaciones, 10 estructura). Afecta a Gerencias de Construcción, Jefes de Calidad, ITO, Postventa y Compras.
+Existen 3 fugas abiertas incluso frente a apps como Calidad Cloud, Foco en Obra o iConstruye: (1) inspección desigual y lenta en terreno (33%-41% principiantes digitales; 85% usa Excel en planificación); (2) calidad desconectada de la cláusula específica antes de pagar; y (3) amnesia entre obras agravada por ~50% de rotación anual (INE), que debilita licitaciones y el derecho a repetir bajo el Art. 18 LGUC (3 años terminaciones, 5 instalaciones, 10 estructura). Afecta a Gerencias de Construcción, Jefes de Calidad, ITO, Postventa y Compras.
 ```
 
 ### Solución
