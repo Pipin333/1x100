@@ -64,11 +64,21 @@ from aguila.domain.models import (
     InspectionReportVersion,
     InspectionSession,
     ObservationRecord,
+    NormativeReviewDecision,
     ObservationStatus,
     ReportState,
     SiteAssignment,
 )
 from aguila.domain.normativa_catalog import NormativeCatalog
+from aguila.domain.normative_checks import (
+    evaluate_step as evaluate_normative_step,
+    exam_envelope,
+    load_normative_checks,
+    missing_rules,
+    parse_rule_inputs,
+    step_check_catalog,
+    summarize as summarize_normative,
+)
 from aguila.domain.scoring import SubcontractorReliabilityScorer
 from aguila.domain.session_engine import (
     compute_session_metrics,
@@ -90,6 +100,7 @@ class AppSettings:
     evidence_dir: Path = Path("data/evidence")
     protocols_path: Path = Path("config/inspection_protocols.yaml")
     contracts_path: Path = Path("config/subcontractor_contracts.yaml")
+    normative_checks_path: Path = Path("config/normative_checks.yaml")
     seed_fixture_path: Path = Path("data/fixtures/seed_inspections.json")
     frontend_dist_dir: Path = Path("frontend/dist")
     offline_mode: bool = True
@@ -107,6 +118,9 @@ class AppSettings:
             ),
             contracts_path=Path(
                 os.getenv("AGUILA_CONTRACTS_PATH", "config/subcontractor_contracts.yaml")
+            ),
+            normative_checks_path=Path(
+                os.getenv("AGUILA_NORMATIVE_CHECKS_PATH", "config/normative_checks.yaml")
             ),
             seed_fixture_path=Path(
                 os.getenv("AGUILA_SEED_FIXTURE_PATH", "data/fixtures/seed_inspections.json")
@@ -214,6 +228,15 @@ def create_app(
     scorer = SubcontractorReliabilityScorer()
     normative_catalog = NormativeCatalog.from_migrations_dir(Path("supabase/migrations"))
     agent_service = ConversationalAgentService(catalog=normative_catalog)
+    # Entrecruce normativo por paso: si falta o es inválido, la inspección sigue sin él.
+    checks_res = load_normative_checks(cfg.normative_checks_path)
+    normative_checks_cfg = checks_res.value
+    normative_errors = list(checks_res.errors)
+    if normative_checks_cfg is not None:
+        absent = missing_rules(normative_checks_cfg, normative_catalog)
+        if absent:
+            normative_errors.append(f"Reglas del entrecruce sin catálogo: {', '.join(absent)}")
+    checks_version = normative_checks_cfg.checks_version if normative_checks_cfg else None
     hub = _WebSocketHub()
 
     app = FastAPI(title="Águila 2.0 API Core (Rev. 3)", version="2.1.0")
@@ -283,6 +306,7 @@ def create_app(
                 protocols.globals.notified_channel_default if protocols else None
             ),
             "config_errors": proto_res.errors + contracts_res.errors,
+            "normative_checks_errors": normative_errors,
             "external_network": "OFFLINE" if dispatcher.offline_mode else "ONLINE_SIMULATED",
             "vlm_mode": "OFFLINE_DETERMINISTIC",
             "outbox_depth": storage.outbox_depth(),
@@ -290,7 +314,12 @@ def create_app(
 
     @app.get("/api/v1/protocols")
     async def get_protocols() -> dict[str, Any]:
-        return _require_protocols().model_dump()
+        # El entrecruce normativo viaja con los protocolos para quedar disponible offline.
+        return {
+            **_require_protocols().model_dump(),
+            "normative_checks": step_check_catalog(normative_checks_cfg, normative_catalog),
+            "normative_exam": exam_envelope(checks_version),
+        }
 
     @app.get("/api/v1/contracts")
     async def get_contracts(
@@ -486,6 +515,7 @@ def create_app(
         reference_id: str = Form(default="", max_length=100),
         exception_authorized_by: str = Form(default=""),
         observation_id: str = Form(default=""),
+        normative_inputs: str = Form(default="", max_length=8000),
         audio: UploadFile | None = File(default=None),
         photo: UploadFile | None = File(default=None),
     ) -> JSONResponse:
@@ -505,6 +535,12 @@ def create_app(
         step = find_step(proto, inst.room_code, inst.step_code)
         if step is None:
             raise HTTPException(status_code=500, detail="Paso de protocolo inconsistente.")
+        try:
+            rule_inputs = parse_rule_inputs(normative_inputs)
+            # Se valida antes de tocar evidencia; el resultado final se calcula más abajo.
+            evaluate_normative_step(normative_checks_cfg, normative_catalog, inst.step_code, rule_inputs)
+        except ValueError as exc:
+            raise HTTPException(422, f"Entrecruce normativo inválido: {exc}") from exc
 
         audio_bytes = await audio.read() if audio is not None else b""
         photo_bytes = await photo.read() if photo is not None else b""
@@ -534,6 +570,12 @@ def create_app(
             ensure_ascii=False,
         )
         hasher.update(meta_canon.encode("utf-8"))
+        if rule_inputs:
+            hasher.update(
+                json.dumps(
+                    {k: v.model_dump() for k, v in rule_inputs.items()}, sort_keys=True
+                ).encode("utf-8")
+            )
         if local_comparison:
             hasher.update(json.dumps([local_comparison, reference_id]).encode())
         hasher.update(audio_bytes)
@@ -673,6 +715,15 @@ def create_app(
         if physical_confirmed:
             provided_kinds.add("PHYSICAL_CONFIRM")
 
+        # Examen normativo de referencia: solo cuando el control se evalúa de verdad.
+        normative_results = [] if outcome == "NOT_APPLICABLE" else list(inst.normative_checks)
+        if outcome not in ("NOT_APPLICABLE", "DEFERRED"):
+            normative_results = evaluate_normative_step(
+                normative_checks_cfg, normative_catalog, inst.step_code, rule_inputs
+            )
+            if normative_results:
+                ai_indication["normative_checks"] = normative_results
+
         missing, missing_msg = missing_evidence_prompt(step, provided_kinds)
         effective_state: ControlState = outcome
         is_applicable = inst.is_applicable
@@ -763,6 +814,7 @@ def create_app(
                     review_status="PENDING_REVIEW",
                     evidence_pending=bool(missing),
                     contract_match_verified=matched_contract is not None,
+                    normative_checks=normative_results,
                 )
                 created_obs, obs_created = storage.insert_observation_atomic(
                     record=obs_record,
@@ -789,6 +841,7 @@ def create_app(
                 "latest_attempt_id": attempt_id,
                 "deferred_reason": deferred_reason,
                 "exception_authorized_by": exception_authorized_by.strip() or inst.exception_authorized_by,
+                "normative_checks": normative_results,
                 "updated_at": now_iso,
             }
         )
@@ -817,6 +870,8 @@ def create_app(
             "photo_quality": photo_quality_dict,
             "control": updated_inst.model_dump(),
             "observation": created_obs.model_dump() if created_obs else None,
+            "normative_checks": normative_results,
+            "normative_exam": exam_envelope(checks_version) if normative_results else None,
             "metrics": snapshot["metrics"],
             "next_control": snapshot["next_control"],
             "omitted_controls": snapshot["omitted_controls"],
@@ -877,9 +932,25 @@ def create_app(
                 "contract_verified": o.contract_match_verified,
                 "contract_code": o.contract_code if o.contract_match_verified else None,
                 "clause_ref": o.clause_ref if o.contract_match_verified else None,
+                "normative_checks": o.normative_checks,
+                "normative_review": o.normative_review,
             }
             for o in observations
         ]
+        normative_exam = [
+            {
+                "instance_id": c.instance_id,
+                "room_code": c.room_code,
+                "room_label": c.room_label,
+                "step_code": c.step_code,
+                "title": c.title,
+                "control_state": c.control_state,
+                "checks": c.normative_checks,
+            }
+            for c in controls
+            if c.normative_checks
+        ]
+        all_checks = [chk for item in normative_exam for chk in item["checks"]]
 
         report = InspectionReportVersion(
             report_id=report_id,
@@ -904,6 +975,9 @@ def create_app(
             ),
             delivery_status=delivery_status,
             created_at=now_iso,
+            normative_exam=normative_exam,
+            normative_summary=summarize_normative(all_checks) if all_checks else {},
+            normative_notice=exam_envelope(checks_version)["notice"] if all_checks else None,
         )
         request_hash = hashlib.sha256(options.model_dump_json().encode()).hexdigest()
         # Clientes anteriores sin op_id: reutilizar la misma versión si el contenido no cambió.
@@ -938,8 +1012,15 @@ def create_app(
                 if (o.session_id in sessions if o.session_id else o.site_id == site_id)
             ]
             assignments = [a for a in assignments if a.site_id == site_id]
+        normative_pending = [
+            o for o in pending_review
+            if o.normative_review is None
+            and any(c.get("outcome") in ("NO_CUMPLE", "REQUIERE_REVISION") for c in o.normative_checks)
+        ]
         return {
             "site_assignments": [a.model_dump() for a in assignments],
+            "normative_exam": exam_envelope(checks_version),
+            "normative_pending_count": len(normative_pending),
             "reports_count": len(reports),
             "pending_review_count": len(pending_review),
             "reports": [r.model_dump() for r in reports],
@@ -1177,6 +1258,40 @@ def create_app(
             "unit_handover_status": handover,
             "observation": updated.model_dump(),
         }
+
+    @app.post("/api/v1/observations/{observation_id}/normative-review")
+    async def review_observation_normative(
+        request: Request,
+        observation_id: str,
+        payload: NormativeReviewDecision,
+        x_actor_role: str | None = Depends(trusted_role),
+    ) -> dict[str, Any]:
+        """Un humano autorizado confirma o descarta la sugerencia del examen normativo."""
+        if not cfg.development:
+            payload.actor_id = request.state.account["actor_id"]
+            payload.actor_role = request.state.account["role"]
+        if payload.actor_role not in AUTHORIZED_REVIEW_ROLES or (
+            x_actor_role is not None and x_actor_role not in AUTHORIZED_REVIEW_ROLES
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Solo QUALITY_LEAD o SITE_MANAGER revisan el examen normativo.",
+            )
+        current = storage.get_observation(observation_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Observación no encontrada.")
+        if not current.normative_checks:
+            raise HTTPException(status_code=422, detail="El hallazgo no tiene examen normativo.")
+        updated = storage.record_normative_review(
+            observation_id=observation_id,
+            decision=payload.decision,
+            actor_id=payload.actor_id,
+            rationale=payload.rationale,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Observación no encontrada.")
+        await hub.broadcast({"type": "observation.normative_reviewed", "observation": updated.model_dump()})
+        return {"observation": updated.model_dump(), "normative_exam": exam_envelope(checks_version)}
 
     @app.get("/api/v1/evidence/{file_id}.{ext}")
     async def get_evidence(file_id: str, ext: str) -> FileResponse:

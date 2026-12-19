@@ -19,7 +19,9 @@ import {
 import { formatEvidenceKind, formatPhotoIssues } from "./lib/labels";
 import { processAndCheckPhoto, type ClientPhotoCheck } from "./lib/photoCheck";
 import { speakSpanish, stopSpeaking } from "./lib/voice";
+import { evaluateStep, serializeInputs } from "./lib/normativeCheck";
 import type {
+  NormativeInputs,
   ControlInstance,
   Observation,
   ProtocolsPayload,
@@ -82,6 +84,7 @@ export default function App({
   const [physicalConfirmed, setPhysicalConfirmed] = useState(false);
   const [tapCapture, setTapCapture] = useState<TapCaptureResult | null>(null);
   const [photoCheck, setPhotoCheck] = useState<ClientPhotoCheck | null>(null);
+  const [normativeInputs, setNormativeInputs] = useState<NormativeInputs>({});
   const [recording, setRecording] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const syncingRef = useRef(false);
@@ -103,6 +106,7 @@ export default function App({
     setInspectorText("");
     setReasonText("");
     setPhysicalConfirmed(false);
+    setNormativeInputs({});
   }
 
   function handleSelectRole(nextRole: AppRole) {
@@ -539,10 +543,24 @@ export default function App({
       }
     }
 
+    // Entrecruce normativo: vista previa local; el backend recalcula al sincronizar.
+    const normDefs = protocols?.normative_checks?.[ctrl.step_code] ?? [];
+    const normativeInputsJson =
+      outcome === "NOT_APPLICABLE" || outcome === "DEFERRED"
+        ? ""
+        : serializeInputs(normDefs, normativeInputs);
+    const localNormChecks =
+      outcome === "NOT_APPLICABLE"
+        ? []
+        : outcome === "DEFERRED"
+          ? ctrl.normative_checks ?? []
+          : evaluateStep(normDefs, normativeInputs);
+
     const updatedControls = session.controls.map((c) =>
       c.instance_id === ctrl.instance_id
         ? {
             ...c,
+            normative_checks: localNormChecks,
             is_applicable: outcome !== "NOT_APPLICABLE",
             na_reason:
               outcome === "NOT_APPLICABLE" ? reasonText.trim() : c.na_reason,
@@ -581,6 +599,7 @@ export default function App({
         actor_id: session.session.inspector_id,
         captured_at_local: nowIso,
         physical_confirmed: physicalConfirmed,
+        ...(normativeInputsJson ? { normative_inputs: normativeInputsJson } : {}),
         ...(tapCapture ? {
           local_comparison: tapCapture.comparison ?? "NO_REFERENCE",
           reference_id: tapCapture.referenceId ?? "",
@@ -819,6 +838,41 @@ export default function App({
     }
   }
 
+  async function handleNormativeReview(
+    obsId: string,
+    decision: "CONFIRMA" | "DESCARTA",
+    rationale: string
+  ): Promise<boolean> {
+    try {
+      const r = await fetch(`/api/v1/observations/${obsId}/normative-review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Actor-Role": "SITE_MANAGER" },
+        body: JSON.stringify({
+          decision,
+          actor_id: assignment?.manager_name ?? "Encargado Obra",
+          actor_role: "SITE_MANAGER",
+          rationale,
+        }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      setBanner({
+        kind: "ok",
+        text:
+          decision === "CONFIRMA"
+            ? "Sugerencia normativa confirmada por el Encargado de Obra."
+            : "Sugerencia normativa descartada por el Encargado de Obra.",
+      });
+      loadInbox();
+      return true;
+    } catch {
+      setBanner({
+        kind: "danger",
+        text: "No se pudo registrar la revisión normativa. Revisa tu conexión e intenta de nuevo.",
+      });
+      return false;
+    }
+  }
+
   function handleSelectControl(instanceId: string) {
     if (recording) return;
     resetCaptureDraft();
@@ -888,6 +942,8 @@ export default function App({
             tapCapture={tapCapture}
             photoCheck={photoCheck}
             recording={recording}
+            normativeInputs={normativeInputs}
+            onNormativeInputsChange={setNormativeInputs}
             onUnitIdChange={setUnitId}
             onInspectorIdChange={identity.development ? setInspectorId : () => {}}
             onToggleRoom={(code) =>
@@ -933,6 +989,7 @@ export default function App({
             onRefreshScorecards={loadScorecards}
             onAttachClosurePhoto={handleAttachClosurePhoto}
             onHumanReview={handleHumanReview}
+            onNormativeReview={handleNormativeReview}
           />
         )}
       </main>

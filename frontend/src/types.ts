@@ -35,11 +35,62 @@ export interface StepDef {
   remediation_template: string;
 }
 
+export type NormativeOutcome = "CUMPLE" | "NO_CUMPLE" | "REQUIERE_REVISION" | "NO_APLICA";
+
+export interface NormativeMeasureSpec {
+  key: string;
+  label: string;
+  unit: string;
+  comparator: "min" | "max" | "target";
+  limit: number;
+}
+
+/** Regla del catálogo que se contrasta en un paso (examen normativo de referencia). */
+export interface NormativeCheckDef {
+  rule_id: string;
+  revision: number;
+  source_id: string;
+  article: string;
+  metodo: string;
+  aplica_si: string;
+  requisito: string;
+  evidencia_requerida: string;
+  is_draft: boolean;
+  guia: string;
+  measures: NormativeMeasureSpec[];
+}
+
+export interface NormativeCheckResult {
+  rule_id: string;
+  revision: number;
+  source_id: string;
+  article: string;
+  metodo: string;
+  requisito: string;
+  outcome: NormativeOutcome;
+  outcome_label: string;
+  motivo: string;
+  measures: Array<NormativeMeasureSpec & { value: number | null; ok: boolean | null; detail: string }>;
+  is_suggestion: boolean;
+  is_draft: boolean;
+}
+
+/** Lo que el inspector informa por regla: si aplica y sus medidas (texto tal como lo escribió). */
+export type NormativeInputs = Record<string, { aplica: boolean; valores: Record<string, string> }>;
+
+export interface NormativeExamEnvelope {
+  label: string;
+  notice: string;
+  checks_version: string | null;
+}
+
 export interface ProtocolsPayload {
   protocol_version: string;
   project_name: string;
   site_assignments: Record<string, SiteAssignment>;
   rooms: Record<string, { room_name: string; steps: StepDef[] }>;
+  normative_checks?: Record<string, NormativeCheckDef[]>;
+  normative_exam?: NormativeExamEnvelope;
 }
 
 export interface ControlInstance {
@@ -63,6 +114,7 @@ export interface ControlInstance {
   provided_evidence: EvidenceKind[];
   evidence_urls: Record<string, string>;
   deferred_reason: string;
+  normative_checks?: NormativeCheckResult[];
 }
 
 export interface SessionMetrics {
@@ -101,6 +153,13 @@ export interface Observation {
   reviewed_by: string | null;
   review_decision_note: string;
   delivery_status: string;
+  normative_checks?: NormativeCheckResult[];
+  normative_review?: {
+    decision: "CONFIRMA" | "DESCARTA";
+    actor_id: string;
+    rationale: string;
+    reviewed_at: string;
+  } | null;
 }
 
 export interface ReportVersion {
@@ -135,10 +194,22 @@ export interface ReportVersion {
     contract_verified: boolean;
     contract_code: string | null;
     clause_ref: string | null;
+    normative_checks?: NormativeCheckResult[];
   }>;
   scope_limitation_note: string;
   delivery_status: string;
   created_at: string;
+  normative_exam?: Array<{
+    instance_id: string;
+    room_code: string;
+    room_label?: string | null;
+    step_code: string;
+    title: string;
+    control_state: string;
+    checks: NormativeCheckResult[];
+  }>;
+  normative_summary?: Partial<Record<NormativeOutcome, number>>;
+  normative_notice?: string | null;
 }
 
 export interface SessionSnapshot {

@@ -859,6 +859,39 @@ class AguilaV2Storage:
             self._recompute_unit_status(conn, updated.unit_id)
             return updated
 
+    def record_normative_review(
+        self,
+        observation_id: str,
+        decision: str,
+        actor_id: str,
+        rationale: str,
+    ) -> ObservationRecord | None:
+        """Guarda la decisión humana sobre la sugerencia normativa (no cambia el estado del hallazgo)."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM observations WHERE observation_id = ?",
+                (observation_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            rec = ObservationRecord.model_validate_json(row["payload_json"])
+            updated = rec.model_copy(
+                update={
+                    "normative_review": {
+                        "decision": decision,
+                        "actor_id": actor_id,
+                        "rationale": rationale,
+                        "reviewed_at": now_iso,
+                    }
+                }
+            )
+            conn.execute(
+                "UPDATE observations SET payload_json = ? WHERE observation_id = ?",
+                (updated.model_dump_json(), observation_id),
+            )
+            return updated
+
     def list_pending_outbox(self) -> list[OutboxItem]:
         with self._connect() as conn:
             rows = conn.execute(

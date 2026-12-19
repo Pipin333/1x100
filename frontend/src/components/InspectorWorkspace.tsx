@@ -1,4 +1,5 @@
 import { PlanImport } from "./PlanImport";
+import { NormativeCheckPanel } from "./NormativeCheckPanel";
 import type { InspectionPlan } from "../lib/planRooms";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -40,6 +41,7 @@ import {
 import type { ClientPhotoCheck } from "../lib/photoCheck";
 import type {
   ControlInstance,
+  NormativeInputs,
   ProtocolsPayload,
   SessionSnapshot,
   SiteAssignment,
@@ -71,6 +73,8 @@ interface InspectorWorkspaceProps {
   tapCapture: TapCaptureResult | null;
   photoCheck: ClientPhotoCheck | null;
   recording: boolean;
+  normativeInputs: NormativeInputs;
+  onNormativeInputsChange: (next: NormativeInputs) => void;
   onUnitIdChange: (v: string) => void;
   onInspectorIdChange: (v: string) => void;
   onToggleRoom: (roomCode: string) => void;
@@ -114,6 +118,8 @@ export function InspectorWorkspace({
   tapCapture,
   photoCheck,
   recording,
+  normativeInputs,
+  onNormativeInputsChange,
   onUnitIdChange,
   onInspectorIdChange,
   onToggleRoom,
@@ -760,6 +766,13 @@ export function InspectorWorkspace({
                           <strong>Referencia CDT:</strong> {activeCtrl.tolerance_ref}
                         </div>
                       )}
+
+                      <NormativeCheckPanel
+                        defs={protocols?.normative_checks?.[activeCtrl.step_code] ?? []}
+                        inputs={normativeInputs}
+                        notice={protocols?.normative_exam?.notice ?? null}
+                        onChange={onNormativeInputsChange}
+                      />
 
                       <div
                         className="evidence-checklist"
