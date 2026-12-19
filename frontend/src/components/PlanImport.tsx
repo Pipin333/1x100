@@ -132,7 +132,12 @@ export function PlanImport({protocols, unit, start}: Props) {
             <button type="button" className="btn btn-compact" aria-label={"Quitar " + (r.label || "recinto " + (i+1))}
               onClick={() => setRooms(rooms.filter((_,j) => j !== i))}><Trash2 size={18}/> Quitar</button>
           </div>
-          <label htmlFor={"plan-room-"+i}>Recinto {i+1}</label>
+          <div className="plan-room-head">
+            <label htmlFor={"plan-room-"+i}>Recinto {i+1}</label>
+            <span className={steps.length ? "badge ok" : "badge warn"}>
+              {steps.length ? `${steps.length} control${steps.length === 1 ? "" : "es"}` : "Sin protocolo"}
+            </span>
+          </div>
           <input id={"plan-room-"+i} maxLength={100} value={r.label} placeholder="Ej. Dormitorio 2"
             onChange={e => change(i,{label:e.target.value})}/>
           {duplicate(r) && <small className="plan-warning">Nombre repetido. Diferencia las piezas o quita el duplicado.</small>}

@@ -3,8 +3,15 @@
   "short_name": "Águila",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F1F5F9",
-  "theme_color": "#1E3A5F",
+  "background_color": "#EFECE6",
+  "theme_color": "#1C262E",
   "lang": "es-CL",
-  "icons": []
+  "icons": [
+    {
+      "src": "/icon-aguila.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }

@@ -3,7 +3,6 @@ import {
   ClipboardCheck,
   HardHat,
   RefreshCw,
-  ShieldCheck,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -32,7 +31,13 @@ export function RoleGate({
       <div className="role-gate-inner">
         <div className="role-gate-brand">
           <div className="role-gate-logo" aria-hidden="true">
-            <ShieldCheck size={28} />
+            <img
+              src="/icon-aguila.svg"
+              alt=""
+              width={56}
+              height={56}
+              className="brand-mark-img"
+            />
           </div>
           <div>
             <h1 className="role-gate-title">Águila 2.0</h1>
@@ -98,8 +103,7 @@ export function RoleGate({
             {online ? "En línea" : "Sin señal (modo terreno)"}
           </span>
           <p className="role-gate-note">
-            Paleta de colores provisional de alto contraste (identidad de marca
-            en definición).
+            Águila · Visión de altura para la obra · Equipo 1X100
           </p>
         </div>
       </div>
@@ -131,6 +135,13 @@ export function AppHeader({
     <header className="app-header">
       <div className="app-header-inner">
         <div className="header-left">
+          <img
+            src="/icon-aguila.svg"
+            alt="Águila"
+            width={28}
+            height={28}
+            className="header-brand-icon"
+          />
           <span className="role-chip">
             {isInspector ? <HardHat size={15} /> : <ClipboardCheck size={15} />}
             {isInspector ? "Inspector" : "Encargado"}

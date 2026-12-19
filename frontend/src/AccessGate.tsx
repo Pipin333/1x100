@@ -59,13 +59,43 @@ export default function AccessGate() {
   }
 
   if (user) return <App identity={user} onLogout={logout} />;
-  return <main className="app-main">
-    <h1>Águila · Acceso a obra</h1>
-    <p role="status">{message}</p>
-    <form onSubmit={login} style={{display:"grid",gap:16,maxWidth:420}}>
-      <label>Correo <input type="email" name="email" autoComplete="username" required /></label>
-      <label>Contraseña <input type="password" name="password" autoComplete="current-password" required /></label>
-      <button type="submit" style={{minHeight:48}}>Entrar</button>
-    </form>
-  </main>;
+  return (
+    <main className="role-gate">
+      <div className="role-gate-inner">
+        <div className="role-gate-brand">
+          <div className="role-gate-logo" aria-hidden="true">
+            <img
+              src="/icon-aguila.svg"
+              alt=""
+              width={56}
+              height={56}
+              className="brand-mark-img"
+            />
+          </div>
+          <div>
+            <h1 className="role-gate-title">Águila 2.0</h1>
+            <p className="role-gate-subtitle">Acceso seguro a obra · Equipo 1X100</p>
+          </div>
+        </div>
+        <section className="card">
+          <h2>Iniciar sesión</h2>
+          <p role="status" className="muted-text" style={{ marginTop: 0 }}>{message}</p>
+          <form onSubmit={login}>
+            <div className="field">
+              <label htmlFor="auth-email">Correo</label>
+              <input id="auth-email" type="email" name="email" autoComplete="username" required />
+            </div>
+            <div className="field">
+              <label htmlFor="auth-password">Contraseña</label>
+              <input id="auth-password" type="password" name="password" autoComplete="current-password" required />
+            </div>
+            <button type="submit" className="btn btn-primary btn-block" style={{ minHeight: 54 }}>
+              Entrar
+            </button>
+          </form>
+        </section>
+        <p className="role-gate-note">Águila · Visión de altura para la obra</p>
+      </div>
+    </main>
+  );
 }

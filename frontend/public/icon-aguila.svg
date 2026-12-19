@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Águila">
+  <rect width="64" height="64" rx="14" fill="#1C262E" />
+  <path d="M0 49 L19 36 L34 45 L48 34 L64 46 L64 64 L0 64 Z" fill="#2B3945" />
+  <path d="M12 31 L27 18 L38 20 L46 25 L39 27 L34 31 L25 36 L14 39 L20 32 Z" fill="#F8F7F4" />
+  <path d="M27 18 L33 13 L41 16 L46 21 L38 20 Z" fill="#F8F7F4" />
+  <path d="M45 20 L53 23 L46 27 Z" fill="#EAB308" />
+  <circle cx="40" cy="20" r="2.1" fill="#1C262E" />
+  <rect x="14" y="45" width="36" height="3.5" rx="1.75" fill="#EAB308" />
+</svg>

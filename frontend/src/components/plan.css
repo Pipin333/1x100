@@ -1,19 +1,21 @@
 .plan-import, .plan-room { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere; }
 .plan-import { margin:16px 0; grid-template-columns:minmax(0,1fr); }
-.plan-import canvas { display:block; width:100%; max-height:52vh; object-fit:contain; border:1px solid var(--border-subtle); border-radius:8px; background:white; }
+.plan-import canvas { display:block; width:100%; max-height:52vh; object-fit:contain; border:1px solid var(--border-subtle); border-radius:var(--radius-sm); background:white; box-shadow:var(--shadow-card); }
 .plan-upload, .plan-page, .plan-agree { display:flex; gap:8px; align-items:center; }
-.plan-upload, .plan-count { color:var(--brand-primary); background:var(--brand-primary-soft); font-weight:700; padding:16px; border-radius:12px; }
-.plan-upload { position:relative; justify-content:center; border:2px dashed var(--brand-primary); }
+.plan-upload, .plan-count { color:var(--brand-primary); background:var(--brand-primary-soft); font-weight:700; padding:14px 16px; border-radius:var(--radius-md); }
+.plan-upload { position:relative; justify-content:center; border:2px dashed var(--brand-accent); background:var(--brand-accent-soft); color:var(--brand-primary-strong); min-height:56px; cursor:pointer; }
 .plan-upload input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
-.plan-upload:focus-within { outline:3px solid var(--brand-accent); }
+.plan-upload:focus-within { outline:3px solid var(--brand-accent); outline-offset:2px; }
 .plan-page { justify-content:space-between; flex-wrap:wrap; }
-.plan-room { padding:12px; background:var(--surface-subtle); border:1px solid var(--border-subtle); border-radius:12px; }
-.plan-room input, .plan-import select { min-width:0; max-width:100%; background:white; padding:8px; border:1px solid var(--border-strong); border-radius:8px; font:inherit; color:var(--brand-primary-strong); }
+.plan-room { padding:14px; background:var(--surface-card); border:1px solid var(--border-subtle); border-left:4px solid var(--brand-primary); border-radius:var(--radius-md); box-shadow:var(--shadow-card); }
+.plan-room input, .plan-import select { min-width:0; max-width:100%; background:white; padding:10px 12px; border:1.5px solid var(--border-strong); border-radius:var(--radius-sm); font:inherit; color:var(--brand-primary-strong); }
 .plan-import :is(select,input:not([type=checkbox]),button,summary) { min-height:48px; }
-.plan-import summary { line-height:48px; cursor:pointer; color:var(--brand-primary); }
-.plan-import small { font-size:0.94rem; line-height:1.4; }
-.plan-room label { font-weight:600; }
-.plan-warning { color:#903500; }
+.plan-import summary { line-height:48px; cursor:pointer; color:var(--brand-primary); font-weight:700; }
+.plan-import small { font-size:0.94rem; line-height:1.4; color:var(--ink-secondary); }
+.plan-room label { font-weight:700; color:var(--ink-primary); }
+.plan-room-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.plan-warning { color:#903500; font-weight:600; }
 .plan-import :is(input,button,select,summary) { scroll-margin-block:88px 108px; }
+.plan-agree { padding:12px; border-radius:var(--radius-sm); background:var(--surface-subtle); border:1px solid var(--border-subtle); }
 .plan-agree input { flex:none; width:24px; height:24px; accent-color:var(--brand-primary); }
-.plan-import .btn:not(.btn-primary) { background:white; border:1px solid var(--border-strong); color:var(--brand-primary); }
+.plan-import .btn:not(.btn-primary) { background:white; border:1.5px solid var(--border-strong); color:var(--brand-primary); }

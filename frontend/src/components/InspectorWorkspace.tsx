@@ -13,6 +13,8 @@ import {
   ClipboardList,
   Eye,
   FileCheck2,
+  FileText,
+  LayoutGrid,
   Mic,
   Pause,
   Play,
@@ -20,6 +22,7 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
+  Sparkles,
   Volume2,
   WifiOff,
   Wrench,
@@ -135,6 +138,11 @@ export function InspectorWorkspace({
   const [secondaryAction, setSecondaryAction] = useState<"DEFERRED" | "NOT_APPLICABLE" | null>(null);
   const [fromPlan, setFromPlan] = useState(false);
   const [showOfflineTools, setShowOfflineTools] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [copilotReply, setCopilotReply] = useState<string | null>(null);
+  const [pendingVoiceOutcome, setPendingVoiceOutcome] = useState<
+    "CONFORMANT" | "OBSERVED" | null
+  >(null);
 
   const progressPct = session
     ? session.metrics.applicable_a > 0
@@ -162,6 +170,106 @@ export function InspectorWorkspace({
     onSubmitAction(outcome);
     setSecondaryAction(null);
     setShowNoteInput(false);
+    setPendingVoiceOutcome(null);
+    setCopilotReply(null);
+  }
+
+  function handlePushToTalk() {
+    if (!activeCtrl) return;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setPendingVoiceOutcome(null);
+
+    type SpeechRecInstance = {
+      lang: string;
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+    };
+    type SpeechRecCtor = new () => SpeechRecInstance;
+    const win = window as unknown as {
+      SpeechRecognition?: SpeechRecCtor;
+      webkitSpeechRecognition?: SpeechRecCtor;
+    };
+    const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!Ctor) {
+      setCopilotReply(
+        "Modo voz listo para conectar el nodo de faena (GTX 1660). Mientras tanto puedes tocar Escuchar o usar notas rápidas."
+      );
+      return;
+    }
+
+    try {
+      const rec = new Ctor();
+      rec.lang = "es-CL";
+      rec.continuous = false;
+      rec.interimResults = false;
+      setListening(true);
+      setCopilotReply("Escuchando… habla breve junto al micrófono.");
+
+      rec.onresult = (ev) => {
+        const transcript = (ev.results?.[0]?.[0]?.transcript ?? "").trim();
+        const lower = transcript.toLowerCase();
+        if (!transcript) {
+          setCopilotReply("No alcancé a escuchar bien. Intenta nuevamente.");
+          return;
+        }
+        if (lower.includes("repite") || lower.includes("escuchar")) {
+          onSpeakPrompt(activeCtrl.voice_prompt);
+          setCopilotReply(`Repetido: "${activeCtrl.voice_prompt}"`);
+          return;
+        }
+        if (lower.includes("foto") || lower.includes("cámara") || lower.includes("camara")) {
+          document.getElementById("inp-step-photo")?.focus();
+          setCopilotReply(`Escuché "${transcript}". Toca "Tomar foto del paño" para capturar la evidencia.`);
+          return;
+        }
+        if (
+          (lower.includes("golpe") || lower.includes("audio")) &&
+          activeCtrl.required_evidence.includes("AUDIO_TAP")
+        ) {
+          setCopilotReply(`Escuché "${transcript}". Iniciando prueba de golpe de 3 segundos.`);
+          onRecordTap(false);
+          return;
+        }
+        if (
+          lower.includes("hallazgo") ||
+          lower.includes("soplad") ||
+          lower.includes("huec") ||
+          lower.includes("falla")
+        ) {
+          const current = inspectorText.trim();
+          onInspectorTextChange(current ? `${current}. ${transcript}` : transcript);
+          setPendingVoiceOutcome("OBSERVED");
+          setCopilotReply(`Escuché "${transcript}". ¿Confirmo registrar un hallazgo con esa nota?`);
+          return;
+        }
+        if (lower.includes("conforme") || lower.includes("listo") || lower === "ok") {
+          setPendingVoiceOutcome("CONFORMANT");
+          setCopilotReply(`Escuché "${transcript}". ¿Confirmo marcar este paso como Conforme?`);
+          return;
+        }
+        const current = inspectorText.trim();
+        onInspectorTextChange(current ? `${current}. ${transcript}` : transcript);
+        setCopilotReply(`Nota agregada por voz: "${transcript}".`);
+      };
+      rec.onerror = () => {
+        setCopilotReply(
+          "No se pudo transcribir el audio ahora. Revisa permisos o usa los botones rápidos."
+        );
+      };
+      rec.onend = () => setListening(false);
+      rec.start();
+    } catch {
+      setListening(false);
+      setCopilotReply(
+        "Modo voz listo para conectar el nodo de faena (GTX 1660). Mientras tanto puedes tocar Escuchar o usar notas rápidas."
+      );
+    }
   }
 
   function renderCategoryIcon(category: "acoustic" | "physical" | "visual") {
@@ -236,11 +344,17 @@ export function InspectorWorkspace({
                 />
               </div>
 
-              <div className="room-grid" aria-label="Origen de la inspección" role="group">
+              <div className="room-grid origin-toggle" aria-label="Origen de la inspección" role="group">
                 <button type="button" className={fromPlan ? "room-tile" : "room-tile active"}
-                  aria-pressed={!fromPlan} onClick={() => setFromPlan(false)}>Selección manual</button>
+                  aria-pressed={!fromPlan} onClick={() => setFromPlan(false)}>
+                  <LayoutGrid size={18} aria-hidden="true" />
+                  Selección manual
+                </button>
                 <button type="button" className={fromPlan ? "room-tile active" : "room-tile"}
-                  aria-pressed={fromPlan} disabled={!protocols} onClick={() => setFromPlan(true)}>Desde plano PDF</button>
+                  aria-pressed={fromPlan} disabled={!protocols} onClick={() => setFromPlan(true)}>
+                  <FileText size={18} aria-hidden="true" />
+                  Desde plano PDF
+                </button>
               </div>
               {fromPlan && protocols ? (
                 <PlanImport protocols={protocols} unit={unitId} start={onStartSession}/>
@@ -325,7 +439,7 @@ export function InspectorWorkspace({
                   </button>
                 </div>
                 <div className="progress-track" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
-                  <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+                  <div className={`progress-fill ${progressPct === 100 ? "complete" : ""}`} style={{ width: `${progressPct}%` }} />
                 </div>
               </section>
 
@@ -583,6 +697,62 @@ export function InspectorWorkspace({
                               onChange={(e) => onInspectorTextChange(e.target.value)}
                               placeholder="Describe lo observado..."
                             />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="copilot-dock" aria-label="Asistente por voz Push-to-Talk">
+                        <div className="copilot-head">
+                          <span className="copilot-label">
+                            <Sparkles size={14} aria-hidden="true" />
+                            Copiloto Águila
+                          </span>
+                          <span className="badge neutral">Push-to-Talk</span>
+                        </div>
+                        <button
+                          type="button"
+                          className={`ptt-btn ${listening ? "listening" : ""}`}
+                          onClick={handlePushToTalk}
+                          disabled={listening}
+                          aria-pressed={listening}
+                        >
+                          <Mic size={20} aria-hidden="true" />
+                          {listening
+                            ? "Escuchando… habla ahora"
+                            : "Hablar con Águila"}
+                        </button>
+                        {copilotReply && (
+                          <p className="copilot-reply" role="status" aria-live="polite">
+                            {copilotReply}
+                          </p>
+                        )}
+                        {pendingVoiceOutcome && (
+                          <div className="copilot-confirm">
+                            <div className="copilot-confirm-actions">
+                              <button
+                                type="button"
+                                className="btn btn-compact btn-ghost"
+                                onClick={() => setPendingVoiceOutcome(null)}
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                className={`btn btn-compact ${
+                                  pendingVoiceOutcome === "CONFORMANT"
+                                    ? "btn-ok"
+                                    : "btn-danger"
+                                }`}
+                                onClick={() =>
+                                  handleActionAndReset(pendingVoiceOutcome)
+                                }
+                              >
+                                Confirmar{" "}
+                                {pendingVoiceOutcome === "CONFORMANT"
+                                  ? "Conforme"
+                                  : "Hallazgo"}
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
