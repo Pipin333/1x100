@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -27,10 +27,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 AVISO_OBRA = (
     "Obra ficticia de la Hack 2026 CChC: avance a la fecha de corte del Gantt y precios "
-    "del presupuesto de ejemplo. El impacto en plazo es una estimación de referencia."
+    "del presupuesto de ejemplo. Plazos estimados de lunes a viernes sin descontar feriados."
 )
 
-_UNIDAD_RE = re.compile(r"(\d)(\d{2})$")
+_UNIDAD_RE = re.compile(r"DEPTO-([0-9])([0-9]{2})")
 
 
 # --- Configuración (config/obra_demo.yaml) ---
@@ -130,9 +130,9 @@ class HitoSiguiente(BaseModel):
 
 class ImpactoOpcion(BaseModel):
     option_id: str
-    dias_obra: int = Field(description="Días calendario que la reparación ocupa el recinto.")
-    cabe_en_holgura: bool
-    atraso_potencial_dh: int
+    dias_obra: int = Field(description="Días laborables estimados de ocupación, de lunes a viernes.")
+    cabe_en_holgura: bool | None
+    atraso_potencial_dh: int | None
     superficie_m2: float | None = None
     valor_contrato_superficie_clp: int | None = Field(
         default=None,
@@ -161,7 +161,7 @@ class ContextoObra(BaseModel):
 
 def piso_de_unidad(unit_id: str) -> int | None:
     """``DEPTO-302`` → 3. Devuelve None si la unidad no sigue el patrón piso+número."""
-    match = _UNIDAD_RE.search(unit_id.strip())
+    match = _UNIDAD_RE.fullmatch(unit_id.strip().upper())
     return int(match.group(1)) if match else None
 
 
@@ -169,10 +169,17 @@ def _fecha(value: str) -> str:
     return value[:10]
 
 
-def _dias_calendario(inicio: str, termino: str) -> int:
-    a = datetime.fromisoformat(inicio).date()
-    b = datetime.fromisoformat(termino).date()
-    return max(1, (b - a).days + 1)
+def _dias_habiles(inicio: str, termino: str) -> int:
+    """Aproximación del Gantt de lunes a viernes, sin calendario de feriados.
+
+    Cada jornada tocada por la ocupación cuenta una vez. El final es exclusivo.
+    """
+    a, b = datetime.fromisoformat(inicio), datetime.fromisoformat(termino)
+    if b <= a:
+        return 0
+    ultimo = (b - timedelta(microseconds=1)).date()
+    semanas, resto = divmod((ultimo - a.date()).days + 1, 7)
+    return semanas * 5 + sum((a.weekday() + i) % 7 < 5 for i in range(resto))
 
 
 def _fmt_clp(value: int) -> str:
@@ -202,6 +209,9 @@ class ObraContexto:
 
     def contexto(self, unit_id: str, step_code: str, specialty: str) -> ContextoObra | None:
         """Contexto del hallazgo, o None si la unidad o el paso no están en la obra."""
+        unit_id = unit_id.strip().upper()
+        if unit_id not in self.config.unidades:
+            return None
         piso = piso_de_unidad(unit_id)
         cruce = self._cruce(step_code, specialty)
         if piso is None or cruce is None or piso not in self.config.pisos:
@@ -237,7 +247,7 @@ class ObraContexto:
         )
         if hito and act.critica and act.holgura_dh == 0:
             impacto += (
-                f" Cada día que la reparación ocupe el recinto puede correr «{hito.nombre}» "
+                f" Hito de referencia del programa: «{hito.nombre}» "
                 f"({hito.fecha})."
             )
         return ContextoObra(
@@ -271,11 +281,20 @@ class ObraContexto:
         termino: str,
         superficie_m2: float | None,
     ) -> ImpactoOpcion:
-        dias = _dias_calendario(inicio, termino)
+        dias = _dias_habiles(inicio, termino)
         holgura = contexto.actividad.holgura_dh
-        atraso = max(0, dias - holgura)
-        if atraso == 0:
-            texto = f"{titulo}: ocupa {dias} día(s), cabe en la holgura de {holgura} días hábiles."
+        inicio_local = datetime.fromisoformat(inicio).date()
+        en_programa = (
+            date.fromisoformat(contexto.actividad.inicio) <= inicio_local
+            <= date.fromisoformat(contexto.actividad.fin)
+            and (not contexto.hito_siguiente
+                 or inicio_local < date.fromisoformat(contexto.hito_siguiente.fecha))
+        )
+        atraso = max(0, dias - holgura) if en_programa else None
+        if atraso is None:
+            texto = f"{titulo}: inicio fuera del periodo de la actividad. Impacto en plazo sin estimar."
+        elif atraso == 0:
+            texto = f"{titulo}: ocupa {dias} día(s) hábil(es), cabe en la holgura de {holgura} días hábiles."
         else:
             destino = (
                 f"«{contexto.hito_siguiente.nombre}»"
@@ -283,7 +302,7 @@ class ObraContexto:
                 else "el término de la actividad"
             )
             texto = (
-                f"{titulo}: ocupa {dias} día(s); riesgo de correr {destino} "
+                f"{titulo}: ocupa {dias} día(s) hábil(es); riesgo de correr {destino} "
                 f"hasta {atraso} día(s) hábil(es)."
             )
         valor = None
@@ -296,7 +315,7 @@ class ObraContexto:
         return ImpactoOpcion(
             option_id=option_id,
             dias_obra=dias,
-            cabe_en_holgura=atraso == 0,
+            cabe_en_holgura=None if atraso is None else atraso == 0,
             atraso_potencial_dh=atraso,
             superficie_m2=superficie_m2,
             valor_contrato_superficie_clp=valor,

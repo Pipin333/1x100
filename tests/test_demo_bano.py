@@ -29,3 +29,9 @@ def test_demo_bano_usa_gantt_de_la_obra() -> None:
     assert obra["actividad"]["ruta_critica"] is True
     assert "ruta crítica" in res["proposal"]["motivo_recomendacion"]
     assert res["remediation"]["plan"]["contexto_obra"]["piso"] == 3
+    plan = res["remediation"]["plan"]
+    assert obra["unidad"] == "DEPTO-302"
+    assert obra["actividad"]["holgura_dh"] == 0
+    assert plan["presupuesto"]["total_clp"] == 171741
+    assert plan["programacion"]["termino"] == "2027-11-04T08:30-03:00"
+    assert plan["programacion"]["holgura_horas"] == 0.5

@@ -116,6 +116,8 @@ class AppSettings:
     offline_mode: bool = True
     seed_on_startup: bool = True
     development: bool = False
+    # Solo para la muestra local aislada. No se carga desde la API ni el entorno.
+    demo_at: datetime | None = None
     site_id: str = DEFAULT_SITE_ID
     db_engine: str = "sqlite"
     database_url: str = field(default="", repr=False)
@@ -214,6 +216,12 @@ def create_app(
 ) -> FastAPI:
     """Construye la aplicación FastAPI modular de Águila 2.0 (Rev. 3)."""
     cfg = settings or AppSettings.from_env()
+
+    def remediation_now() -> datetime:
+        if cfg.development and cfg.demo_at is not None:
+            return cfg.demo_at
+        return datetime.now(timezone.utc)
+
     proto_res = load_inspection_protocols(cfg.protocols_path)
     contracts_res = load_subcontractor_contracts(cfg.contracts_path)
 
@@ -1144,7 +1152,7 @@ def create_app(
             acoustic_classification=acoustic_classification,
             photo_quality=photo_quality,
         )
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = remediation_now().isoformat()
         obs = ObservationRecord(
             site_id=site_id,
             observation_id=observation_id,
@@ -1329,7 +1337,7 @@ def create_app(
         """Propone 2-3 soluciones. No decide: una persona autorizada debe elegir."""
         obs, step = _remediation_context(observation_id)
         proposal = await remediation_service.propose(
-            obs, step, start_at or datetime.now(timezone.utc)
+            obs, step, start_at or remediation_now()
         )
         return {
             "proposal": proposal.model_dump(),
@@ -1357,7 +1365,7 @@ def create_app(
         obs, step = _remediation_context(observation_id)
         try:
             plan, engine = await remediation_service.plan(
-                obs, step, payload.option_id, payload.start_at or datetime.now(timezone.utc)
+                obs, step, payload.option_id, payload.start_at or remediation_now()
             )
         except KeyError as exc:
             raise HTTPException(status_code=422, detail="Opción de solución no válida.") from exc
@@ -1365,7 +1373,7 @@ def create_app(
             option_id=payload.option_id,
             chosen_by=payload.actor_id,
             chosen_role=payload.actor_role,
-            chosen_at=datetime.now(timezone.utc).isoformat(),
+            chosen_at=remediation_now().isoformat(),
             rationale=payload.rationale,
             engine=engine,  # type: ignore[arg-type]
             plan=plan,

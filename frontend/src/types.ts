@@ -308,8 +308,8 @@ export interface ContextoObra {
   impactos: {
     option_id: string;
     dias_obra: number;
-    cabe_en_holgura: boolean;
-    atraso_potencial_dh: number;
+    cabe_en_holgura: boolean | null;
+    atraso_potencial_dh: number | null;
     superficie_m2: number | null;
     valor_contrato_superficie_clp: number | null;
     texto: string;

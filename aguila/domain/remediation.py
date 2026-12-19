@@ -472,23 +472,24 @@ class RemediationPlanner:
             return motivo
         impactos = {i.option_id: i for i in contexto.impactos}
         rec = impactos.get(rec_id)
-        if rec is None or rec.atraso_potencial_dh == 0:
+        if rec is None or not rec.atraso_potencial_dh or not contexto.actividad.ruta_critica:
             return motivo
         en_plazo = [
             o for o in options
             if o.option_id != rec_id and o.resumen.cumple_plazo_contractual is not False
+            and impactos[o.option_id].atraso_potencial_dh is not None
         ]
         mas_rapida = min(
             en_plazo, key=lambda o: impactos[o.option_id].dias_obra, default=None
         )
         texto = (
             f"{motivo} Ojo: la actividad {contexto.actividad.edt} va en ruta crítica y esta "
-            f"opción ocupa {rec.dias_obra} día(s) el recinto."
+            f"opción ocupa {rec.dias_obra} día(s) hábil(es) el recinto."
         )
         if mas_rapida and impactos[mas_rapida.option_id].dias_obra < rec.dias_obra:
             texto += (
                 f" «{mas_rapida.titulo}» ocupa {impactos[mas_rapida.option_id].dias_obra} "
-                "día(s), si la condición de la palmeta lo permite."
+                "día(s) hábil(es), si la condición de la palmeta lo permite."
             )
         return texto
 

@@ -36,7 +36,9 @@ API:
 
 **Cobertura:** playbooks detallados para `CERAMICA_ADHERENCIA` (3 opciones: reposición puntual, inyección de resina, recambio del paño), `SELLO_SILICONA_TINA` (2) y `BANO_ACCESIBLE` (2, barra de apoyo fuera de medida; se activa cuando entre el cruce normativo del PR 21). Cualquier otro paso recibe 2 opciones genéricas desde su `remediation_template` (reparación según protocolo o visita de especialista), marcadas como plantilla.
 
-Probar: `python scripts/demo_bano.py` (paso 3b, hallazgo en DEPTO-302, piso 3 de la obra de la demo).
+En el ensayo local, `python scripts/demo_bano.py` simula el hallazgo del DEPTO-302 el 2 de noviembre de 2027 a las 09:00 de Chile. La reposición termina el día 4 a las 08:30 y el plazo contractual vence a las 09:00. La aplicación y el ensayo contra una URL conservan la hora real.
+
+El cruce con la carta Gantt exige una de las 12 unidades configuradas. La actividad 4.3.5 tiene cero días de holgura. Para estimar su riesgo contamos las jornadas de lunes a viernes que toca la reparación, sin descontar feriados. Si empieza fuera del periodo de la actividad, se muestra el contexto histórico y se dejan sin estimar el atraso y el encaje en la holgura. Esta comparación es independiente del calendario del planificador y del plazo contractual.
 
 **Días hábiles en la demo:** en modo desarrollo (`AGUILA_ENV=development`) todos los días cuentan como hábiles con el horario del lunes, para que un hallazgo registrado en fin de semana se programe igual que uno de día hábil. Se desactiva con `AGUILA_DEMO_DIAS_HABILES=false`. En un despliegue real rige la jornada del YAML (lunes a viernes 8–17, sábado 8–13) y el plan indica `calendario: JORNADA_OBRA`.
 

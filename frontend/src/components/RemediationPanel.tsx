@@ -249,9 +249,11 @@ export function RemediationPanel({
                       key={i.option_id}
                       className={`badge ${i.cabe_en_holgura ? "ok" : "warn"}`}
                     >
-                      {i.cabe_en_holgura
-                        ? `Ocupa ${i.dias_obra} día(s), cabe en la holgura`
-                        : `Ocupa ${i.dias_obra} día(s): riesgo de ${i.atraso_potencial_dh} día(s) de atraso`}
+                      {i.cabe_en_holgura == null
+                        ? "Fuera del periodo de la actividad. Impacto sin estimar"
+                        : i.cabe_en_holgura
+                        ? `Ocupa ${i.dias_obra} día(s) hábil(es), cabe en la holgura`
+                        : `Ocupa ${i.dias_obra} día(s) hábil(es): riesgo de ${i.atraso_potencial_dh} día(s) hábil(es) de atraso`}
                     </span>
                   ))}
               </span>
