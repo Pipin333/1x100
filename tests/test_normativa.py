@@ -111,6 +111,8 @@ def test_ric11_con_fecha_de_vigencia():
     sql = "\n".join(m.read_text(encoding="utf-8") for m in MIGRACIONES_CORRECCIONES)
     assert "33.877" in sql and "DATE '2021-07-12'" in sql
     assert "WHERE id = 'RIC11-SEC-2026-12-19'" in sql
+    assert "WHERE id = 'RIC04-SEC-2026-12-19'" in sql
+    assert "RIC10-SEC" not in sql  # RIC N°10 sigue con la fecha de consulta
 
 
 def test_catalogo_usa_ultima_revision_de_oguc_a21():

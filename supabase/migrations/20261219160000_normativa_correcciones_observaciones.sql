@@ -7,12 +7,20 @@ BEGIN;
 -- 1) RIC N°11 - Instalaciones Especiales: dictado el 30-12-2020 por Resolución Exenta
 --    N° 33.877 de la SEC, en vigencia desde el 12-07-2021 (dato del dueño del producto).
 --    La migración 004 había guardado la fecha de consulta (2026-12-19). El id de la fuente
---    se conserva porque lo referencian RIC-E01 a RIC-E03. RIC N°10 y N°04 no cambian:
---    su fecha sigue siendo la de consulta hasta confirmar su resolución y vigencia.
+--    se conserva porque lo referencian RIC-E01 a RIC-E03.
 UPDATE normativa.fuentes
 SET nombre = 'RIC N°11 - Instalaciones especiales (SEC, Res. Ex. N° 33.877 de 30-12-2020; vigente desde 12-07-2021)',
     version_referencia = DATE '2021-07-12'
 WHERE id = 'RIC11-SEC-2026-12-19';
+
+--    RIC N°04 - Conductores y canalizaciones: mismas fechas que el N°11, dictado el
+--    30-12-2020 y vigente desde el 12-07-2021 (dato del dueño). Número de resolución
+--    pendiente de confirmar. El id se conserva (lo referencian RIC-E05 a RIC-E07).
+--    RIC N°10 no cambia: su fecha sigue siendo la de consulta hasta confirmar su vigencia.
+UPDATE normativa.fuentes
+SET nombre = 'RIC N°04 - Conductores y canalizaciones (SEC, dictado 30-12-2020, resolución pendiente; vigente desde 12-07-2021)',
+    version_referencia = DATE '2021-07-12'
+WHERE id = 'RIC04-SEC-2026-12-19';
 
 -- 2) OGUC-A21 (art. 4.1.7 n.º 6 c), barras de apoyo): el texto oficial dice literalmente
 --    "diámetro entre 3,5 cm y de un largo mínimo de 0,60 m". La norma está redactada así y
