@@ -1,4 +1,4 @@
-const CACHE_NAME = "aguila-shell-v14";
+const CACHE_NAME = "aguila-shell-v15";
 const SHELL_URLS = [
   "/",
   "/app",
@@ -10,6 +10,29 @@ const SHELL_URLS = [
   "/aguila-avatar.jpg",
   "/demo/Plano_demo_Aguila_A101.pdf",
 ];
+const GUIDE_URLS = [
+  "/guides/ceramica.jpeg",
+  "/guides/silicona.jpeg",
+  "/guides/pendiente.jpeg",
+  "/guides/aplomo.jpeg",
+  "/guides/pintura.jpeg",
+  "/guides/sanitario.jpeg",
+  "/guides/electrico.jpeg",
+];
+
+async function fetchGuide(cache, path) {
+  const response = await fetch(path, {cache: "reload"});
+  // A missing public file can return the SPA HTML with HTTP 200. Never cache it as a JPEG.
+  if (!response.ok || !/^image\/jpeg(?:;|$)/i.test(response.headers.get("content-type") || "")) {
+    throw new Error("Guía visual no disponible");
+  }
+  try {
+    await cache.put(path, response.clone());
+  } catch {
+    // Still display a valid online image if browser storage is unavailable.
+  }
+  return response;
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -23,6 +46,9 @@ self.addEventListener("install", (event) => {
         const assets = Array.from(html.matchAll(/(?:href|src)=["'](\/assets\/[^"']+)["']/g),
           match => match[1]);
         if (assets.length) await cache.addAll([...new Set(assets)]);
+        // Each optional reference is independent so a missing image cannot prevent app install.
+        // Wait for all seven downloads before completing installation.
+        await Promise.allSettled(GUIDE_URLS.map(path => fetchGuide(cache, path)));
       })
       .then(() => self.skipWaiting())
   );
@@ -47,6 +73,17 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws/")) {
+    return;
+  }
+
+  if (url.origin === self.location.origin && GUIDE_URLS.includes(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(url.pathname, {ignoreVary: true});
+      if (cached) return cached;
+      try { return await fetchGuide(cache, url.pathname); }
+      catch { return new Response(null, {status: 404, statusText: "Guía visual no disponible"}); }
+    })());
     return;
   }
 

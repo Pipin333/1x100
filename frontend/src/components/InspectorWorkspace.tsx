@@ -1,4 +1,6 @@
 import { PlanImport } from "./PlanImport";
+import { VisualGuideCard } from "./VisualGuideCard";
+import { getVisualGuideForItem } from "../constants/visualGuides";
 import type { InspectionPlan } from "../lib/planRooms";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -709,6 +711,7 @@ export function InspectorWorkspace({
               {activeCtrl ? (
                 (() => {
                   const catMeta = getTaskCategory(activeCtrl);
+                  const visualGuide = getVisualGuideForItem(activeCtrl);
                   const providedSet = new Set(activeCtrl.provided_evidence);
                   if (tapCapture) providedSet.add("AUDIO_TAP");
                   if (photoCheck?.isAcceptable) providedSet.add("PHOTO");
@@ -747,9 +750,10 @@ export function InspectorWorkspace({
                   return (
                     <section
                       key={activeCtrl.instance_id}
-                      className={`task-card task-enter ${catMeta.className}`}
+                      className={`task-card task-enter ${catMeta.className}${visualGuide ? " task-with-guide" : ""}`}
                       aria-label={`Control activo: ${activeCtrl.title}`}
                     >
+                      <div className="task-capture-section">
                       <div className="task-meta-row">
                         <span className="task-cat-badge">
                           {renderCategoryIcon(catMeta.category)}
@@ -930,6 +934,10 @@ export function InspectorWorkspace({
                         </div>
                       </div>
 
+                      </div>
+                      {visualGuide && <VisualGuideCard key={visualGuide.id} guide={visualGuide} />}
+
+                      <div className="task-decision-section">
                       <div>
                         <span className="quick-chips-label">
                           Notas rápidas (un toque, sin teclado)
@@ -1250,6 +1258,7 @@ export function InspectorWorkspace({
                           </div>
                         </div>
                       )}
+                      </div>
                     </section>
                   );
                 })()
