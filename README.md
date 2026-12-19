@@ -1,9 +1,49 @@
-# 1X100 — Águila 2.0
+# Águila — Copiloto de Inspección de Obra (Equipo 1X100 · Hack 2026 CChC)
 
-Repositorio del equipo **1X100** en el **Hack 2026 CChC** (18 al 20 de diciembre de 2026).
+> **Demo en vivo 24/7:** **https://aguila.feliperiquel.me** *(Landing `/` · App `/app`)*  
+> **Track:** 2 — Agentes para la obra · **Equipo 1X100:** Felipe Riquelme (Líder), Alexander Colque, Rodolfo Recabarren  
+> **Plan Maestro, Finanzas y Pitch:** [`docs/negocio/`](docs/negocio/) · [`docs/HANDOFF.md`](docs/HANDOFF.md)
 
-**Track:** Agentes para la obra  
-**Integrantes:** Felipe Riquelme (Líder · Contacto principal), Alexander Colque, Rodolfo Recabarren
+## Qué problema resuelve y para quién
+
+Las **constructoras medianas residenciales en Chile (5–20 obras activas)** pierden dinero, plazo y memoria de obra en el último metro de terreno: **22%** de las partidas de terminaciones requiere retrabajo *(Matrix/CChC)*, **90%–91%** de los proyectos registra fallas críticas en 3 años post-entrega *(PlanOK · Art. 18 LGUC)* y el costo de no-calidad llega a **5%–12%** *(Serpell & Alarcón, UC)*, agravado por **~50%** de rotación anual *(INE)*.
+
+- **Inspector / ITO en terreno:** recorre pisos y subterráneos sin señal con celulares estándar (**Galaxy A1x–A3x**); Águila reemplaza WhatsApp y planillas tardías por captura guiada 100% offline.
+- **Encargado de Obra:** recibe informes versionados y compara **Antes vs. Después** con confirmación humana obligatoria antes de aprobar Estados de Pago.
+- **Constructora (cliente económico):** frena retrabajos y respalda retenciones de garantía técnica (standalone Día 1 o exportable a iConstruye/ERPs).
+
+## Caso de prueba en 60 segundos (sin configurar nada)
+
+1. Abre **https://aguila.feliperiquel.me** → toca **Iniciar Demo** (`/app`) → **Inspector en terreno**.
+2. Toca **Cargar plano demo A101** (`Plano_demo_Aguila_A101.pdf`, procesado localmente sin subir el PDF) y confirma recintos.
+3. Prueba **Hablar** (voz o consulta rápida normativa CDT/OGUC/RIC/RIDAA), golpe acústico de 3 s o foto validada, activa **Modo Avión** y sigue capturando.
+4. Cambia a **Encargado de Obra** para revisar el hallazgo, probar **Proponer soluciones** (agente de remediación) y cerrar solo mediante confirmación humana explícita.
+
+## Cómo lo construimos: propio vs. terceros
+
+| Capa | Construido por el equipo 1X100 (propio) | Librerías / servicios de terceros |
+| :--- | :--- | :--- |
+| **Motor de inspección (`aguila/domain/`)** | Máquina de estados R3 (`A = C + O + P`), entrecruce normativo por control (`normative_checks.py`), agente de soluciones con SLA/calendario (`remediation.py`), FFT acústico, calidad de foto, bóveda `SHA-256` y catálogo local de **87 reglas** (`normativa_catalog.py`). | Python 3.12, FastAPI, Pydantic, NumPy, Pillow, SQLite WAL / PostgreSQL (`psycopg`). |
+| **Agente conversacional e inferencia** | Orquestador híbrido 1-turno (`agent.py`), guardrails de seguridad (`RIDAA-R03`, `RIC-E04/E07`, bloqueo de auto-cierre y hallazgos negados), nodo `scripts/inference_node.py` con decodificación PyAV `>= 16` y fallback determinista offline. | Ollama (`gemma4:e2b`, pesos abiertos), `faster-whisper` (`small`, CPU `int8`). |
+| **PWA móvil offline (`frontend/`)** | Landing `/`, roles separados Inspector/Encargado, lector de rótulos de planos (`planRooms.ts`), comparador acústico offline (`tapSpectrum.ts`), cola IndexedDB idempotente (`op_id`), `sw.js` (`aguila-shell-v14`) y banner instalable Android/iOS. | React, Vite, TypeScript, `pdfjs-dist`, `lucide-react`. |
+| **Infraestructura y datos** | `Dockerfile` multi-stage, despliegue en OCI ARM64 detrás de Caddy HTTPS, datos **100% sintéticos** (Ley 19.628) y migraciones SQL normativas en borrador. | Docker, Caddy, Cloudflare DNS, Supabase Auth (opcional en producción). |
+
+*(Declaración de transparencia: durante la hackathon se utilizaron asistentes de programación con IA y modelos open-source —Gemma 4 E2B y Whisper— declarados en la plataforma oficial).*
+
+## Supervisión humana (Anexo 1 · Bases Hack 2026 CChC)
+
+- **Dueño del proceso:** Encargado / Administrador de Obra (y Jefatura de Calidad); el Inspector opera la captura.
+- **Cuándo actúa el agente:** al extraer recintos desde plano PDF, durante la inspección guiada (voz, normativa, calidad de evidencia) y al proponer planes de remediación tras un hallazgo.
+- **Hasta dónde llega sola la IA:** clasifica audio/foto, cita reglas (marcando borradores referenciales) y propone hallazgos/soluciones. **Nunca auto-cierra observaciones**, nunca aprueba Estados de Pago ni instruye maniobras de riesgo eléctrico/hidráulico.
+- **Cómo se corrige o revierte:** toda acción de registro pide confirmación explícita (`requires_confirmation: true`) y todo cierre/reapertura exige decisión humana registrada en la Bandeja del Encargado.
+- **Qué necesita en una empresa real:** activar `AGUILA_ENV=production` con cuentas por obra, PostgreSQL gestionado (`docs/POSTGRES.md`), bucket persistente para fotos/audios (GCS/Supabase Storage) y validación jurídica de las 84 reglas borrador.
+
+## Qué funciona hoy vs. qué quedó pendiente
+
+- **Funciona hoy (verificado en `main`, 77 tests backend + 23 tests frontend en verde):** PWA offline-first en `https://aguila.feliperiquel.me`, planos PDF locales, golpe acústico con referencia, foto validada, copiloto `gemma4:e2b` + Whisper CPU, 87 reglas normativas locales, entrecruce normativo por control, agente de soluciones y soporte SQLite/PostgreSQL.
+- **Pendiente para producción real (post-hackathon):** migrar bóveda de fotos/audios desde disco a GCS (`southamerica-west1`) / Supabase Storage, sumar tablas de entrecruce/remediación a `postgres.py`, tope de bytes `413` en uploads y validación jurídica de las reglas borrador.
+
+---
 
 **Águila 2.0** guía al inspector paso a paso. Registra controles conformes, observados, postergados y no aplicables. Permite entregar un informe parcial y actualizarlo al completar la visita. Una foto adicional mantiene el hallazgo pendiente hasta la revisión humana.
 
@@ -132,12 +172,12 @@ El backend sirve automáticamente la PWA compilada desde `frontend/dist/` en el 
 
 ```powershell
 # 1. Compilar la PWA
-cd C:\Users\Mike\Documents\1x100\frontend
+cd frontend
 npm install
 npm run build
 
 # 2. Levantar API + PWA en un solo proceso
-cd C:\Users\Mike\Documents\1x100
+cd ..
 .\scripts\run_local.ps1
 ```
 
