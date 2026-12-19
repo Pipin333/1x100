@@ -181,7 +181,7 @@ En la hoja Piloto, registrar un código de par anónimo, método, controles apli
 
 | Comprobación | Resultado y alcance |
 |---|---|
-| Pruebas locales | 84 pruebas pasaron con SQLite y 3 requieren PostgreSQL. El ensayo local verifica los importes y los dos plazos del 302. |
+| Pruebas locales | Pasaron 87 pruebas con PostgreSQL temporal. Con SQLite pasaron 84 y se omitieron las 3 de integración. El ensayo local verifica los importes y los dos plazos del 302. |
 | Interfaz | 28 pruebas de Node aprobadas en cfc7a95. Se verificó además la generación local de ambos informes y el manejo de un JSON inválido. |
 | Acceso público | Portada, aplicación y salud respondieron HTTP 200. El plano de ejemplo respondió como PDF. El QR se decodificó como https://aguila.feliperiquel.me. |
 | API publicada | El esquema anuncia las rutas de conversación, revisión normativa, opciones, plan de reparación y desempeño. Falta confirmar la versión exacta desplegada y el recorrido completo. |
