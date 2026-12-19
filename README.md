@@ -1,8 +1,10 @@
 # Águila — Copiloto de Inspección de Obra (Equipo 1X100 · Hack 2026 CChC)
 
+**[Águila · Material vigente del equipo](docs/entrega/README.md)** · Presentación, manual, demo y finanzas. Consultar antes de actualizar el pitch o preparar la entrega.
+
 > **Demo en vivo 24/7:** **https://aguila.feliperiquel.me** *(Landing `/` · App `/app`)*  
 > **Track:** 2 — Agentes para la obra · **Equipo 1X100:** Felipe Riquelme (Líder), Alexander Colque, Rodolfo Recabarren  
-> **Plan Maestro, Finanzas y Pitch:** [`docs/negocio/`](docs/negocio/) · [`docs/HANDOFF.md`](docs/HANDOFF.md)
+> **Antecedentes y versiones anteriores:** [`docs/negocio/`](docs/negocio/) · [`docs/HANDOFF.md`](docs/HANDOFF.md)
 
 ## Qué problema resuelve y para quién
 

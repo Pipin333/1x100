@@ -1,5 +1,7 @@
 # Handoff de Equipo — Águila (`hack-cchc-2026/1x100`)
 
+**[Águila · Material vigente del equipo](entrega/README.md)** · Presentación, manual, demo y finanzas. Consultar antes de actualizar el pitch o preparar la entrega.
+
 > **Última actualización:** sábado 19-dic-2026, 14:35 CLT *(Felipe tomando siesta — equipo puede retomar directo desde este documento)*  
 > **Entrega final:** domingo 20-dic, 09:00 CLT *(congelar rama y pruebas a las 08:30)*  
 > **Repo oficial:** https://github.com/hack-cchc-2026/1x100 · **Rama base:** `main`  
