@@ -100,7 +100,10 @@ export default function App({
     [ops]
   );
 
+  const photoSequence = useRef(0);
+
   function resetCaptureDraft() {
+    photoSequence.current++;
     setTapCapture(null);
     setPhotoCheck(null);
     setInspectorText("");
@@ -192,6 +195,7 @@ export default function App({
     try {
       const queue = await listOps();
       let synced = 0;
+      let reviewMessage = "";
       const blocked = new Set<string>();
       for (const op of queue) {
         if (op.sync_state === "CONFLICT") blocked.add(op.session_id);
@@ -232,7 +236,15 @@ export default function App({
               );
               continue;
             }
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const evaluation = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(evaluation.agent_message || evaluation.detail || `HTTP ${r.status}`);
+            if (evaluation.control?.control_state === "INCOMPLETE" && evaluation.agent_message) {
+              reviewMessage = evaluation.agent_message;
+            } else if (evaluation.control?.control_state === "OBSERVED" && evaluation.visual_assessment) {
+              const visual = evaluation.visual_assessment;
+              const label = visual.source === "LIVE_VLM" ? "Revisión visual" : "Sin análisis visual";
+              reviewMessage ||= `Hallazgo registrado. ${label}: ${visual.summary}`;
+            }
             const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
             if (resSnap.ok) {
               const snap = (await resSnap.json()) as SessionSnapshot;
@@ -276,8 +288,8 @@ export default function App({
         setBanner({kind:"warn", text:"Hay registros sin sincronizar. Verifica la sesión y reintenta."});
       } else if (synced > 0) {
         setBanner({
-          kind: "ok",
-          text: `Sincronización lista: ${synced} registro(s) enviado(s).`,
+          kind: reviewMessage ? "warn" : "ok",
+          text: reviewMessage || `Sincronización lista: ${synced} registro(s) enviado(s).`,
         });
         loadInbox();
       }
@@ -517,6 +529,14 @@ export default function App({
     if (photoCheck?.isAcceptable) provided.add("PHOTO");
     if (physicalConfirmed) provided.add("PHYSICAL_CONFIRM");
 
+    if (outcome === "CONFORMANT" && photoCheck && !photoCheck.isAcceptable) {
+      setBanner({kind: "warn", text: "Foto insuficiente. Repítela o deja el control pendiente."});
+      return;
+    }
+    if (outcome === "CONFORMANT" && ctrl.required_evidence.includes("PHOTO") && !physicalConfirmed) {
+      setBanner({kind: "warn", text: "Confirma personalmente la revisión del control antes de marcar Conforme."});
+      return;
+    }
     const missing = ctrl.required_evidence.filter((e) => !provided.has(e));
     let effective = outcome;
     let msg = "Paso guardado en el equipo.";
@@ -556,6 +576,18 @@ export default function App({
           ? ctrl.normative_checks ?? []
           : evaluateStep(normDefs, normativeInputs);
 
+    if (outcome === "CONFORMANT" && localNormChecks.some((r) =>
+      r.outcome === "NO_CUMPLE" || (r.outcome !== "NO_APLICA" && r.measures.some((m) => m.ok !== true))
+    )) {
+      setBanner({kind: "warn", text: "Hay mediciones pendientes o fuera de requisito. Corrige o registra el hallazgo."});
+      return;
+    }
+    // No mostrar conformidad definitiva hasta el recálculo del servidor.
+    const awaitingSync = effective === "CONFORMANT";
+    if (awaitingSync) {
+      effective = "INCOMPLETE";
+      msg = "Revisión personal guardada. El control queda pendiente de validación al sincronizar.";
+    }
     const updatedControls = session.controls.map((c) =>
       c.instance_id === ctrl.instance_id
         ? {
@@ -612,14 +644,20 @@ export default function App({
     });
 
     setSession(updatedSnap);
-    setSelectedInstanceId(null);
+    // Permitir continuar recorriendo la obra sin señal aunque lo capturado
+    // permanezca pendiente de validación del servidor.
+    const nextDraft = awaitingSync ? updatedControls.find((c) =>
+      c.instance_id !== ctrl.instance_id && c.control_state === "PENDING"
+    ) : undefined;
+    setSelectedInstanceId(nextDraft?.instance_id ?? null);
     setOps(await listOps());
     resetCaptureDraft();
     setBanner({
       kind: effective === "INCOMPLETE" ? "warn" : "ok",
       text: msg,
     });
-    if (rec.next) speakSpanish(rec.next.voice_prompt);
+    const nextPrompt = nextDraft ?? rec.next;
+    if (nextPrompt) speakSpanish(nextPrompt.voice_prompt);
     if (navigator.onLine) syncOutbox();
   }
 
@@ -650,6 +688,8 @@ export default function App({
   const currentKey = useRef(referenceKey);
   useEffect(() => {
     currentKey.current = referenceKey;
+    photoSequence.current++;
+    setPhotoCheck(null);
     setTapCapture(null);
     try {
       const saved = localStorage.getItem(referenceKey);
@@ -697,8 +737,15 @@ export default function App({
   async function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    const sequence = ++photoSequence.current;
+    setPhotoCheck(null);
+    e.target.value = "";
     try {
       const check = await processAndCheckPhoto(file);
+      if (sequence !== photoSequence.current) {
+        URL.revokeObjectURL(check.previewUrl);
+        return;
+      }
       setPhotoCheck(check);
       if (!check.isAcceptable) {
         setBanner({
