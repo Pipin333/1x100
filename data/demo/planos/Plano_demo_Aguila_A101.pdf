@@ -1,74 +1,232 @@
-%PDF-1.4
-%“Œ‹ž ReportLab Generated PDF document (opensource)
+%PDF-1.3
+%âãÏÓ
 1 0 obj
 <<
-/F1 2 0 R /F2 3 0 R
+/PageMode /UseNone
+/Pages 2 0 R
+/Type /Catalog
 >>
 endobj
 2 0 obj
 <<
-/BaseFont /Helvetica /Encoding /WinAnsiEncoding /Name /F1 /Subtype /Type1 /Type /Font
+/Count 1
+/Kids [ 3 0 R ]
+/Type /Pages
 >>
 endobj
 3 0 obj
 <<
-/BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding /Name /F2 /Subtype /Type1 /Type /Font
+/Contents 4 0 R
+/MediaBox [ 0 0 841.8898 595.2756 ]
+/Parent 2 0 R
+/Resources <<
+/Font 5 0 R
+/ProcSet [ /PDF /Text /ImageB /ImageC /ImageI ]
+>>
+/Rotate 0
+/Trans <<
+>>
+/Type /Page
 >>
 endobj
 4 0 obj
 <<
-/Contents 8 0 R /MediaBox [ 0 0 841.8898 595.2756 ] /Parent 7 0 R /Resources <<
-/Font 1 0 R /ProcSet [ /PDF /Text /ImageB /ImageC /ImageI ]
->> /Rotate 0 /Trans <<
-
->> 
-  /Type /Page
+/Length 3015
 >>
+stream
+1 0 0 1 0 0 cm  BT /F1 12 Tf 14.4 TL ET
+BT /F2 13 Tf 15.6 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 45 535 Tm (\301GUILA    /    PLANTA DE TERMINACIONES) Tj T* ET
+BT /F2 26 Tf 31.2 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 45 500 Tm (Departamento 302) Tj T* ET
+BT /F2 19 Tf 22.8 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 618 529 Tm (A-101   /   Rev. C) Tj T* ET
+BT /F1 11 Tf 13.2 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 618 506 Tm (L\341mina 1 de 1) Tj T* ET
+.929412 .94902 .972549 rg
+n 50 284 255 174 re f*
+.929412 .94902 .972549 rg
+n 50 108 255 176 re f*
+.831373 .929412 .917647 rg
+n 305 314 176 144 re f*
+.831373 .929412 .917647 rg
+n 481 314 199 144 re f*
+.952941 .964706 .976471 rg
+n 305 108 375 206 re f*
+.976471 .92549 .858824 rg
+n 680 108 110 350 re f*
+.098039 .219608 .34902 RG
+4 w
+n 50 108 m 415 108 l S
+.098039 .219608 .34902 RG
+4 w
+n 473 108 m 790 108 l S
+.098039 .219608 .34902 RG
+4 w
+n 50 108 m 50 458 l S
+.098039 .219608 .34902 RG
+4 w
+n 50 458 m 790 458 l S
+.098039 .219608 .34902 RG
+4 w
+n 790 458 m 790 108 l S
+.098039 .219608 .34902 RG
+4 w
+n 50 284 m 305 284 l S
+.098039 .219608 .34902 RG
+4 w
+n 305 458 m 305 348 l S
+.098039 .219608 .34902 RG
+4 w
+n 305 302 m 305 192 l S
+.098039 .219608 .34902 RG
+4 w
+n 305 146 m 305 108 l S
+.098039 .219608 .34902 RG
+4 w
+n 305 314 m 378 314 l S
+.098039 .219608 .34902 RG
+4 w
+n 425 314 m 530 314 l S
+.098039 .219608 .34902 RG
+4 w
+n 481 314 m 481 458 l S
+.098039 .219608 .34902 RG
+4 w
+n 680 458 m 680 269 l S
+.098039 .219608 .34902 RG
+4 w
+n 680 209 m 680 108 l S
+.098039 .219608 .34902 RG
+1 w
+n 305 302 m 259 302 l S
+n
+305 348 m
+279.5949 348 259 327.4051 259 302 c
+S
+.098039 .219608 .34902 RG
+1 w
+n 305 146 m 259 146 l S
+n
+305 192 m
+279.5949 192 259 171.4051 259 146 c
+S
+.098039 .219608 .34902 RG
+1 w
+n 378 314 m 378 360 l S
+n
+424 314 m
+424 339.4051 403.4051 360 378 360 c
+S
+.098039 .219608 .34902 RG
+1 w
+n 415 108 m 415 154 l S
+n
+461 108 m
+461 133.4051 440.4051 154 415 154 c
+S
+.407843 .670588 .717647 RG
+5 w
+n 104 458 m 235 458 l S
+.407843 .670588 .717647 RG
+5 w
+n 105 108 m 236 108 l S
+.407843 .670588 .717647 RG
+5 w
+n 550 458 m 629 458 l S
+.407843 .670588 .717647 RG
+5 w
+n 680 270 m 680 208 l S
+BT /F2 14 Tf 16.8 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 120 372 Tm (Dormitorio 1) Tj T* ET
+BT /F2 14 Tf 16.8 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 120 192 Tm (Dormitorio 2) Tj T* ET
+BT /F2 14 Tf 16.8 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 335 381 Tm (Ba\361o principal) Tj T* ET
+BT /F2 14 Tf 16.8 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 551 381 Tm (Cocina) Tj T* ET
+BT /F2 14 Tf 16.8 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 439 205 Tm (Living comedor) Tj T* ET
+BT /F2 14 Tf 16.8 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 706 275 Tm (Terraza) Tj T* ET
+.098039 .219608 .34902 RG
+1 w
+n 45 73 m 795 73 l S
+BT /F2 11 Tf 13.2 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 45 47 Tm (PLANO FICTICIO PARA PRUEBAS) Tj T* ET
+BT /F1 11 Tf 13.2 TL ET
+.098039 .219608 .34902 rg
+BT 1 0 0 1 476 47 Tm (Sin escala   /   No apto para construcci\363n) Tj T* ET
+ 
+
+endstream
 endobj
 5 0 obj
 <<
-/PageMode /UseNone /Pages 7 0 R /Type /Catalog
+/F1 6 0 R
+/F2 7 0 R
 >>
 endobj
 6 0 obj
 <<
-/Author (anonymous) /CreationDate (D:20261218232536-03'00') /Creator (anonymous) /Keywords () /ModDate (D:20261218232536-03'00') /Producer (ReportLab PDF Library - \(opensource\)) 
-  /Subject (unspecified) /Title (\301guila \267 Planta de prueba A-101 \267 Revisi\363n C) /Trapped /False
+/BaseFont /Helvetica
+/Encoding /WinAnsiEncoding
+/Name /F1
+/Subtype /Type1
+/Type /Font
 >>
 endobj
 7 0 obj
 <<
-/Count 1 /Kids [ 4 0 R ] /Type /Pages
+/BaseFont /Helvetica-Bold
+/Encoding /WinAnsiEncoding
+/Name /F2
+/Subtype /Type1
+/Type /Font
 >>
 endobj
 8 0 obj
 <<
-/Filter [ /ASCII85Decode /FlateDecode ] /Length 992
+/Author (anonymous)
+/CreationDate (D\07220261218232536\05503\04700\047)
+/Creator (anonymous)
+/Keywords ()
+/ModDate (D\07220261218232536\05503\04700\047)
+/Producer (ReportLab PDF Library \055 \050opensource\051)
+/Subject (unspecified)
+/Title (\301guila \267 Planta de prueba A\055101 \267 Revisi\363n C)
+/Trapped /False
 >>
-stream
-Gatn%9lJc?%#46H'g-@;k)'d_>=UVHMZ?m`V!b?$_fZ=t[2lb[#OL''qJ_V*"6+DoJ:L\qnrZ=D,(e`+]&0do\B*Y,$3;I6:Oj,kj9q@:'/qNEPoJ=P*6'43;P=Le&ksoTL_L^MTmsKX%)GMf<Z:N5^-!fpfD"l*#5gKj5IZPeR:gJ!K7(-(5$qpNq9<r'pD*6@OItpFASg$,,C(hE#fjZ\ej[>&R]>1c5XKrgTWnbOU\#BkN%&FS*$b?8!lNGeeQW1*pCuIhFIT4h>DT&1fMNCpMQj)7K#\r`^cb.tU`iK?A6b)7,Z9i2Z!*HG9F7NGJ-eMK_:.'\!V1WN+<CZb6BrtO$2HeX]KuqL.3dr86t7L,U6c_'0/;2WZ7A$-Z?]bmi/V7oV@j>9CaU!'Qss,.V)h<sGt"8"V'$+A]W@e$pVsD>-Nq2-lYh=#"(1!STSRid?Bl?^>.$f(6$foX\pD_*dGTBDoPEbKDX4D^7V$p1b*<-i6TJKpn1$88ZjJ6'<$R_ePUiete6/P%/-hG@@_=2?H/l!2l*?$/pX!)!2PX8MR%QLQ)u+=6V)HW)Wcg..YF3JM7%+VnpZS,X'(JhV>=COia76^G.VnE22W&j$qrjO_gi9E)'IVruA2b9T6[UAnEGm;d6^(@'Yb$JV$thO?_E"<(i5Fj"]qn&?,2j!s3@Gl&7$80)PAqfAm"-YUa!?;E"/2Aa$rZ=q#p#<@o91Z\<PouJhOZATheo3'Y4`J_<,A3:2_;MO00\fY7;3DZr@Qn!9tfff])1gMqsX<gdb_s0Vi%Z;>Dcd6)ulXW:bd-tmd%<_f>Yq4+PKk6J5!S<]7X$N-?bKf2fO]OX_sc)m$d4ElVBsR2nVgH+g:aVpq8ofKC>E:^2r[qk)B7Zqc'W8n[P7Z>\nJ-"'>).53K?gDR3=I\#]DZ7J<E@rG5h2gaNE\?/7j?=r&b[kTH34'PhSe\Sj'EbM1WCs0F7l/g/^4nR:tni]DIp~>endstream
 endobj
 xref
 0 9
 0000000000 65535 f 
-0000000061 00000 n 
-0000000102 00000 n 
-0000000209 00000 n 
-0000000321 00000 n 
-0000000524 00000 n 
-0000000592 00000 n 
-0000000901 00000 n 
-0000000960 00000 n 
+0000000015 00000 n 
+0000000083 00000 n 
+0000000142 00000 n 
+0000000341 00000 n 
+0000003408 00000 n 
+0000003449 00000 n 
+0000003556 00000 n 
+0000003668 00000 n 
 trailer
 <<
-/ID 
-[<fe54011193d6fa9ccf3f5fab31a1f93f><fe54011193d6fa9ccf3f5fab31a1f93f>]
-% ReportLab generated PDF document -- digest (opensource)
-
-/Info 6 0 R
-/Root 5 0 R
 /Size 9
+/Root 1 0 R
+/Info 8 0 R
+/ID [ <fe54011193d6fa9ccf3f5fab31a1f93f> <fe54011193d6fa9ccf3f5fab31a1f93f> ]
 >>
 startxref
-2042
+4008
 %%EOF

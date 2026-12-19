@@ -1,6 +1,6 @@
 {
   "proposal": {
-    "observation_id": "DEMO-LOS-BOLDOS-01",
+    "observation_id": "DEMO-LOS-BOLDOS-302",
     "hallazgo_tipo": "Palmeta hueca (soplada) en piso o muro de baño",
     "fuente": "PLAYBOOK",
     "opciones": [
@@ -14,11 +14,11 @@
           "Si el sustrato está contaminado, el hueco puede reaparecer en palmetas vecinas."
         ],
         "recomendada": true,
-        "justificacion": "Es la solución técnica preferida para este tipo de hallazgo y entra en el plazo contractual.",
+        "justificacion": "Es la solución técnica preferida para este tipo de hallazgo y entra en el plazo contractual. Ojo: la actividad 4.3.5 va en ruta crítica y esta opción ocupa 3 día(s) hábil(es) el recinto. «Inyección de resina epóxica sin retirar la palmeta» ocupa 2 día(s) hábil(es), si la condición de la palmeta lo permite.",
         "resumen": {
           "costo_total_clp": 171741,
           "duracion_horas_trabajo": 5.5,
-          "termino_estimado": "2027-12-16T08:30-03:00",
+          "termino_estimado": "2027-11-04T08:30-03:00",
           "cumple_plazo_contractual": true,
           "holgura_horas": 0.5
         }
@@ -37,7 +37,7 @@
         "resumen": {
           "costo_total_clp": 92646,
           "duracion_horas_trabajo": 3.5,
-          "termino_estimado": "2027-12-15T09:30-03:00",
+          "termino_estimado": "2027-11-03T09:30-03:00",
           "cumple_plazo_contractual": true,
           "holgura_horas": 23.5
         }
@@ -56,17 +56,78 @@
         "resumen": {
           "costo_total_clp": 584584,
           "duracion_horas_trabajo": 16.5,
-          "termino_estimado": "2027-12-18T08:30-03:00",
+          "termino_estimado": "2027-11-06T08:30-03:00",
           "cumple_plazo_contractual": false,
           "holgura_horas": -47.5
         }
       }
     ],
     "recomendacion_id": "REPOSICION_PUNTUAL",
-    "motivo_recomendacion": "Es la solución técnica preferida para este tipo de hallazgo y entra en el plazo contractual.",
-    "plazo_contractual_vence": "2027-12-16T09:00-03:00",
+    "motivo_recomendacion": "Es la solución técnica preferida para este tipo de hallazgo y entra en el plazo contractual. Ojo: la actividad 4.3.5 va en ruta crítica y esta opción ocupa 3 día(s) hábil(es) el recinto. «Inyección de resina epóxica sin retirar la palmeta» ocupa 2 día(s) hábil(es), si la condición de la palmeta lo permite.",
+    "plazo_contractual_vence": "2027-11-04T09:00-03:00",
     "requiere_eleccion_humana": true,
     "aviso": "Estimados de referencia con datos de ejemplo: no son cotización ni programación contractual. Un profesional debe validarlos antes de ejecutar.",
-    "engine": "DETERMINISTIC_FALLBACK"
+    "engine": "DETERMINISTIC_FALLBACK",
+    "contexto_obra": {
+      "obra": "Condominio Parque Los Boldos",
+      "obra_ficticia": true,
+      "fecha_corte": "2027-10-29",
+      "spi_corte": 0.88,
+      "unidad": "DEPTO-302",
+      "piso": 3,
+      "actividad": {
+        "edt": "4.3.5",
+        "nombre": "Pisos, quincallería y aseo piso 3",
+        "inicio": "2027-10-21",
+        "fin": "2027-11-04",
+        "holgura_dh": 0,
+        "ruta_critica": true,
+        "avance_plan_pct": 70,
+        "avance_real_pct": 56
+      },
+      "hito_siguiente": {
+        "edt": "9.1",
+        "nombre": "Recepción interna y levantamiento de observaciones (postventa)",
+        "fecha": "2027-11-05"
+      },
+      "partida": {
+        "codigo": "4.4",
+        "descripcion": "Porcelanato 60x60 en zonas húmedas",
+        "unidad": "m2",
+        "pu_uf": 1.365,
+        "pu_clp": 55965
+      },
+      "impacto": "DEPTO-302 está en el piso 3. La actividad 4.3.5 «Pisos, quincallería y aseo piso 3» va en ruta crítica, sin holgura y lleva 56% real contra 70% planificado al corte del 2027-10-29. Hito de referencia del programa: «Recepción interna y levantamiento de observaciones (postventa)» (2027-11-05).",
+      "impactos": [
+        {
+          "option_id": "REPOSICION_PUNTUAL",
+          "dias_obra": 3,
+          "cabe_en_holgura": false,
+          "atraso_potencial_dh": 3,
+          "superficie_m2": 1.0,
+          "valor_contrato_superficie_clp": 55965,
+          "texto": "Reposición puntual de las palmetas huecas: ocupa 3 día(s) hábil(es); riesgo de correr «Recepción interna y levantamiento de observaciones (postventa)» hasta 3 día(s) hábil(es). Esa superficie (1 m²) vale $55.965 a precio del contrato (partida 4.4)."
+        },
+        {
+          "option_id": "INYECCION_RESINA",
+          "dias_obra": 2,
+          "cabe_en_holgura": false,
+          "atraso_potencial_dh": 2,
+          "superficie_m2": null,
+          "valor_contrato_superficie_clp": null,
+          "texto": "Inyección de resina epóxica sin retirar la palmeta: ocupa 2 día(s) hábil(es); riesgo de correr «Recepción interna y levantamiento de observaciones (postventa)» hasta 2 día(s) hábil(es)."
+        },
+        {
+          "option_id": "RECAMBIO_PANO",
+          "dias_obra": 4,
+          "cabe_en_holgura": false,
+          "atraso_potencial_dh": 4,
+          "superficie_m2": 5.0,
+          "valor_contrato_superficie_clp": 279825,
+          "texto": "Recambio completo del paño de piso: ocupa 4 día(s) hábil(es); riesgo de correr «Recepción interna y levantamiento de observaciones (postventa)» hasta 4 día(s) hábil(es). Esa superficie (5 m²) vale $279.825 a precio del contrato (partida 4.4)."
+        }
+      ],
+      "aviso": "Obra ficticia de la Hack 2026 CChC: avance a la fecha de corte del Gantt y precios del presupuesto de ejemplo. Plazos estimados de lunes a viernes sin descontar feriados."
+    }
   }
 }
