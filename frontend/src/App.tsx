@@ -1,4 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
+import { InspectorWorkspace } from "./components/InspectorWorkspace";
+import { ManagerWorkspace } from "./components/ManagerWorkspace";
+import { AppHeader, RoleGate, type AppRole } from "./components/RoleSelector";
+import { recordTap3Seconds, type TapCaptureResult } from "./lib/audioTap";
 import {
   enqueueOp,
   listOps,
@@ -8,7 +13,7 @@ import {
   savePreload,
   updateOpState,
 } from "./lib/idb";
-import { recordTap3Seconds, type TapCaptureResult } from "./lib/audioTap";
+import { formatEvidenceKind, formatPhotoIssues } from "./lib/labels";
 import { processAndCheckPhoto, type ClientPhotoCheck } from "./lib/photoCheck";
 import { speakSpanish, stopSpeaking } from "./lib/voice";
 import type {
@@ -21,9 +26,17 @@ import type {
   SiteAssignment,
 } from "./types";
 
-type TabKey = "terreno" | "bandeja" | "futuro";
-
 const DEFAULT_SITE_ID = "OBRA-LOS-CASTANOS";
+const ROLE_STORAGE_KEY = "aguila_role_v1";
+
+function readSavedRole(): AppRole | null {
+  try {
+    const val = window.localStorage.getItem(ROLE_STORAGE_KEY);
+    return val === "inspector" || val === "manager" ? val : null;
+  } catch {
+    return null;
+  }
+}
 
 function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -31,21 +44,24 @@ function makeId(prefix: string): string {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<TabKey>("terreno");
+  const [role, setRole] = useState<AppRole | null>(readSavedRole);
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [protocols, setProtocols] = useState<ProtocolsPayload | null>(null);
   const [assignment, setAssignment] = useState<SiteAssignment | null>(null);
   const [preloadedAt, setPreloadedAt] = useState<string | null>(null);
   const [session, setSession] = useState<SessionSnapshot | null>(null);
   const [ops, setOps] = useState<QueuedOperation[]>([]);
-  const [banner, setBanner] = useState<{ kind: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [banner, setBanner] = useState<{
+    kind: "ok" | "warn" | "danger" | "info";
+    text: string;
+  } | null>(null);
 
-  // Formulario nueva sesión
+  // Formulario nueva sesión (Inspector)
   const [unitId, setUnitId] = useState("DEPTO-402");
   const [inspectorId, setInspectorId] = useState("Felipe Riquelme");
   const [selectedRooms, setSelectedRooms] = useState<string[]>(["BANO_PRINCIPAL"]);
 
-  // Captura paso activo
+  // Captura paso activo (Inspector)
   const [inspectorText, setInspectorText] = useState("");
   const [reasonText, setReasonText] = useState("");
   const [physicalConfirmed, setPhysicalConfirmed] = useState(false);
@@ -55,7 +71,7 @@ export default function App() {
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const syncingRef = useRef(false);
 
-  // Bandeja encargado y futuro
+  // Bandeja Encargado de Obra e histórico
   const [inboxReports, setInboxReports] = useState<ReportVersion[]>([]);
   const [inboxPendingObs, setInboxPendingObs] = useState<Observation[]>([]);
   const [scorecards, setScorecards] = useState<Array<Record<string, unknown>>>([]);
@@ -66,6 +82,39 @@ export default function App() {
     [ops]
   );
 
+  function resetCaptureDraft() {
+    setTapCapture(null);
+    setPhotoCheck(null);
+    setInspectorText("");
+    setReasonText("");
+    setPhysicalConfirmed(false);
+  }
+
+  function handleSelectRole(nextRole: AppRole) {
+    setRole(nextRole);
+    setBanner(null);
+    try {
+      window.localStorage.setItem(ROLE_STORAGE_KEY, nextRole);
+    } catch {
+      // Silencioso si storage no está disponible.
+    }
+    if (nextRole === "manager" && navigator.onLine) {
+      loadInbox();
+      loadScorecards();
+    }
+  }
+
+  function handleClearRole() {
+    stopSpeaking();
+    setRole(null);
+    setBanner(null);
+    try {
+      window.localStorage.removeItem(ROLE_STORAGE_KEY);
+    } catch {
+      // Silencioso si storage no está disponible.
+    }
+  }
+
   async function refreshLocal() {
     const pre = await loadPreload();
     if (pre.protocols) setProtocols(pre.protocols);
@@ -73,7 +122,9 @@ export default function App() {
     setPreloadedAt(pre.preloadedAt);
     const localSessions = await loadLocalSessions();
     if (localSessions.length > 0 && !session) {
-      localSessions.sort((a, b) => b.session.updated_at.localeCompare(a.session.updated_at));
+      localSessions.sort((a, b) =>
+        b.session.updated_at.localeCompare(a.session.updated_at)
+      );
       setSession(localSessions[0]);
     }
     setOps(await listOps());
@@ -85,10 +136,12 @@ export default function App() {
         fetch("/api/v1/protocols"),
         fetch(`/api/v1/sites/${DEFAULT_SITE_ID}/assignment`),
       ]);
-      if (!pRes.ok) throw new Error("No se pudieron cargar protocolos.");
+      if (!pRes.ok) throw new Error("No se pudieron cargar los protocolos.");
       const protoData = (await pRes.json()) as ProtocolsPayload;
       const assignData = await aRes.json();
-      const siteAssign: SiteAssignment | null = assignData.assigned ? assignData.assignment : null;
+      const siteAssign: SiteAssignment | null = assignData.assigned
+        ? assignData.assignment
+        : null;
       await savePreload(protoData, siteAssign);
       setProtocols(protoData);
       setAssignment(siteAssign);
@@ -96,18 +149,24 @@ export default function App() {
       setBanner({
         kind: siteAssign ? "ok" : "warn",
         text: siteAssign
-          ? `Listo para terreno sin señal (${protoData.protocol_version} · Encargado: ${siteAssign.manager_name}).`
-          : "Protocolos cacheados. Falta asignar encargado de obra.",
+          ? `Listo para terreno sin señal (protocolo v${protoData.protocol_version} · Encargado: ${siteAssign.manager_name}).`
+          : "Protocolos guardados en el equipo. Falta asignar Encargado de Obra.",
       });
-    } catch (err) {
-      setBanner({ kind: "danger", text: `Sin conexión para precargar: ${(err as Error).message}` });
+    } catch {
+      setBanner({
+        kind: "danger",
+        text: "No se pudo conectar para guardar protocolos. Verifica tu señal e intenta de nuevo.",
+      });
     }
   }
 
   async function syncOutbox() {
     if (syncingRef.current) return;
     if (!navigator.onLine) {
-      setBanner({ kind: "warn", text: "Sigues sin señal. Las operaciones permanecen guardadas en el equipo." });
+      setBanner({
+        kind: "warn",
+        text: "Sigues sin señal. Todo permanece guardado en este equipo.",
+      });
       return;
     }
     syncingRef.current = true;
@@ -115,7 +174,9 @@ export default function App() {
       const queue = await listOps();
       let synced = 0;
       for (const op of queue) {
-        if (op.sync_state === "CONFIRMED" || op.sync_state === "CONFLICT") continue;
+        if (op.sync_state === "CONFIRMED" || op.sync_state === "CONFLICT") {
+          continue;
+        }
         await updateOpState(op.op_id, "SYNCING");
         try {
           if (op.kind === "CREATE_SESSION") {
@@ -144,7 +205,11 @@ export default function App() {
               { method: "POST", body: fd }
             );
             if (r.status === 409) {
-              await updateOpState(op.op_id, "CONFLICT", "Mismo ID con contenido distinto.");
+              await updateOpState(
+                op.op_id,
+                "CONFLICT",
+                "Registro duplicado con contenido distinto."
+              );
               continue;
             }
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -173,12 +238,19 @@ export default function App() {
             synced++;
           }
         } catch (err) {
-          await updateOpState(op.op_id, "RECOVERABLE_ERROR", (err as Error).message);
+          await updateOpState(
+            op.op_id,
+            "RECOVERABLE_ERROR",
+            (err as Error).message
+          );
         }
       }
       setOps(await listOps());
       if (synced > 0) {
-        setBanner({ kind: "ok", text: `Sincronización completa: ${synced} operación(es) confirmada(s).` });
+        setBanner({
+          kind: "ok",
+          text: `Sincronización lista: ${synced} registro(s) enviado(s).`,
+        });
         loadInbox();
       }
     } finally {
@@ -235,7 +307,10 @@ export default function App() {
 
   async function startSession() {
     if (!protocols) {
-      setBanner({ kind: "danger", text: "Primer arranque sin datos precargados. Conéctate y pulsa 'Preparar visita offline'." });
+      setBanner({
+        kind: "danger",
+        text: "Conéctate una vez para descargar los protocolos antes de iniciar la visita.",
+      });
       return;
     }
     const sid = makeId("ses");
@@ -314,16 +389,25 @@ export default function App() {
       captured_at_local: nowIso,
       sync_state: "PENDING",
     });
+    resetCaptureDraft();
+    setSelectedInstanceId(null);
     setSession(snap);
     setOps(await listOps());
-    setBanner({ kind: "ok", text: `Guardado en el equipo: sesión iniciada con ${controls.length} controles esperados.` });
+    setBanner({
+      kind: "ok",
+      text: `Visita iniciada con ${controls.length} controles guardados en el equipo.`,
+    });
     if (snap.next_control) speakSpanish(snap.next_control.voice_prompt);
     if (navigator.onLine) syncOutbox();
   }
 
   function recomputeLocal(controls: ControlInstance[]) {
-    const na = controls.filter((c) => !c.is_applicable || c.control_state === "NOT_APPLICABLE").length;
-    const app = controls.filter((c) => c.is_applicable && c.control_state !== "NOT_APPLICABLE");
+    const na = controls.filter(
+      (c) => !c.is_applicable || c.control_state === "NOT_APPLICABLE"
+    ).length;
+    const app = controls.filter(
+      (c) => c.is_applicable && c.control_state !== "NOT_APPLICABLE"
+    );
     const a = app.length;
     const c = app.filter((x) => x.control_state === "CONFORMANT").length;
     const o = app.filter((x) => x.control_state === "OBSERVED").length;
@@ -332,14 +416,23 @@ export default function App() {
     const comp = a > 0 ? Number(((100 * e) / a).toFixed(1)) : null;
     const ok = e > 0 ? Number(((100 * c) / e).toFixed(1)) : null;
     const omitted = app
-      .filter((x) => x.control_state === "PENDING" || x.control_state === "INCOMPLETE" || x.control_state === "DEFERRED")
+      .filter(
+        (x) =>
+          x.control_state === "PENDING" ||
+          x.control_state === "INCOMPLETE" ||
+          x.control_state === "DEFERRED"
+      )
       .map((x) => ({
         instance_id: x.instance_id,
         room_code: x.room_code,
         step_code: x.step_code,
         title: x.title,
         control_state: x.control_state,
-        reason: x.deferred_reason || (x.control_state === "INCOMPLETE" ? "Falta evidencia obligatoria." : "Sin ejecutar."),
+        reason:
+          x.deferred_reason ||
+          (x.control_state === "INCOMPLETE"
+            ? "Falta evidencia obligatoria."
+            : "Sin ejecutar."),
       }));
     const next =
       app.find((x) => x.control_state === "PENDING") ||
@@ -355,14 +448,31 @@ export default function App() {
         evaluated_e: e,
         pending_p: p,
         completeness_pct: comp,
-        completeness_label: comp !== null ? `${comp.toFixed(1).replace(".", ",")}%` : "Sin base de cálculo",
+        completeness_label:
+          comp !== null
+            ? `${comp.toFixed(1).replace(".", ",")}%`
+            : "Sin base de cálculo",
         compliance_pct: ok,
-        compliance_label: ok !== null ? `${ok.toFixed(1).replace(".", ",")}%` : "Sin base de cálculo",
+        compliance_label:
+          ok !== null
+            ? `${ok.toFixed(1).replace(".", ",")}%`
+            : "Sin base de cálculo",
       },
       omitted,
       next,
     };
   }
+
+  const activeCtrl = useMemo(() => {
+    if (!session) return null;
+    if (selectedInstanceId) {
+      const picked = session.controls.find(
+        (c) => c.instance_id === selectedInstanceId
+      );
+      if (picked) return picked;
+    }
+    return session.next_control ?? null;
+  }, [session, selectedInstanceId]);
 
   async function submitControlAction(
     outcome: "CONFORMANT" | "OBSERVED" | "INCOMPLETE" | "DEFERRED" | "NOT_APPLICABLE"
@@ -376,18 +486,27 @@ export default function App() {
 
     const missing = ctrl.required_evidence.filter((e) => !provided.has(e));
     let effective = outcome;
-    let msg = "Guardado en el equipo.";
+    let msg = "Paso guardado en el equipo.";
 
     if (outcome === "NOT_APPLICABLE" && !reasonText.trim()) {
-      setBanner({ kind: "warn", text: "Indica el motivo para marcar el control como no aplicable." });
+      setBanner({
+        kind: "warn",
+        text: "Indica el motivo para marcar el control como no aplicable.",
+      });
       return;
     }
     if ((outcome === "CONFORMANT" || outcome === "OBSERVED") && missing.length > 0) {
       effective = "INCOMPLETE";
-      if (ctrl.step_code === "CERAMICA_ADHERENCIA" && provided.has("AUDIO_TAP") && missing.includes("PHOTO")) {
-        msg = "Ya guardé el audio. Falta la foto del paño. ¿La tomamos ahora o dejamos este punto pendiente?";
+      const missingLabels = missing.map(formatEvidenceKind).join(", ");
+      if (
+        ctrl.step_code === "CERAMICA_ADHERENCIA" &&
+        provided.has("AUDIO_TAP") &&
+        missing.includes("PHOTO")
+      ) {
+        msg =
+          "Ya guardé el audio. Falta la foto del paño. ¿La tomamos ahora o dejamos este punto pendiente?";
       } else {
-        msg = `Evidencia obligatoria faltante (${missing.join(", ")}). Guardado como Incompleto en el equipo.`;
+        msg = `Falta evidencia obligatoria (${missingLabels}). Quedó guardado como pendiente en el equipo.`;
       }
     }
 
@@ -396,10 +515,14 @@ export default function App() {
         ? {
             ...c,
             is_applicable: outcome !== "NOT_APPLICABLE",
-            na_reason: outcome === "NOT_APPLICABLE" ? reasonText.trim() : c.na_reason,
+            na_reason:
+              outcome === "NOT_APPLICABLE" ? reasonText.trim() : c.na_reason,
             control_state: effective,
             provided_evidence: Array.from(provided),
-            deferred_reason: outcome === "DEFERRED" ? reasonText.trim() || "Postergado por inspector." : c.deferred_reason,
+            deferred_reason:
+              outcome === "DEFERRED"
+                ? reasonText.trim() || "Postergado por inspector."
+                : c.deferred_reason,
           }
         : c
     );
@@ -421,8 +544,8 @@ export default function App() {
       session_id: session.session.session_id,
       instance_id: ctrl.instance_id,
       payload: {
-        // Enviar la intención real del inspector para que el backend cree el hallazgo
-        // aun si falta foto/texto, manteniendo el control como INCOMPLETE.
+        // Enviar siempre la intención real del inspector para que el backend cree el hallazgo
+        // aun si falta evidencia, manteniendo el control como INCOMPLETE.
         outcome,
         inspector_text: inspectorText,
         reason: reasonText,
@@ -439,12 +562,11 @@ export default function App() {
     setSession(updatedSnap);
     setSelectedInstanceId(null);
     setOps(await listOps());
-    setTapCapture(null);
-    setPhotoCheck(null);
-    setInspectorText("");
-    setReasonText("");
-    setPhysicalConfirmed(false);
-    setBanner({ kind: effective === "INCOMPLETE" ? "warn" : "ok", text: msg });
+    resetCaptureDraft();
+    setBanner({
+      kind: effective === "INCOMPLETE" ? "warn" : "ok",
+      text: msg,
+    });
     if (rec.next) speakSpanish(rec.next.voice_prompt);
     if (navigator.onLine) syncOutbox();
   }
@@ -463,7 +585,9 @@ export default function App() {
     setOps(await listOps());
     setBanner({
       kind: "ok",
-      text: `Informe ${session.metrics.pending_p === 0 ? "COMPLETO" : "PARCIAL"} encolado para el encargado.`,
+      text: `Informe ${
+        session.metrics.pending_p === 0 ? "completo" : "parcial"
+      } encolado para el Encargado de Obra.`,
     });
     if (navigator.onLine) syncOutbox();
   }
@@ -474,10 +598,10 @@ export default function App() {
       const res = await recordTap3Seconds();
       setTapCapture(res);
       setBanner({ kind: res.clipping ? "warn" : "ok", text: res.message });
-    } catch (err) {
+    } catch {
       setBanner({
         kind: "danger",
-        text: `No se pudo grabar audio (${(err as Error).message}). Puedes registrar el resultado manualmente.`,
+        text: "No se pudo usar el micrófono. Revisa los permisos o registra tu observación manualmente.",
       });
     } finally {
       setRecording(false);
@@ -493,20 +617,28 @@ export default function App() {
       if (!check.isAcceptable) {
         setBanner({
           kind: "warn",
-          text: `Foto insuficiente: ${check.issues.join(", ")}. Repite la foto.`,
+          text: `Foto insuficiente: ${formatPhotoIssues(check.issues)}.`,
         });
       } else {
         setBanner({
           kind: "ok",
-          text: `Foto válida (${Math.round(check.sizeBytes / 1024)} KB · nitidez ${check.sharpness}).`,
+          text: `Foto lista (${Math.round(check.sizeBytes / 1024)} KB · buena nitidez).`,
         });
       }
-    } catch (err) {
-      setBanner({ kind: "danger", text: `Error procesando foto: ${(err as Error).message}` });
+    } catch {
+      setBanner({
+        kind: "danger",
+        text: "No se pudo procesar la foto. Intenta tomarla nuevamente.",
+      });
+    } finally {
+      e.target.value = "";
     }
   }
 
-  async function handleAttachClosurePhoto(obsId: string, e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleAttachClosurePhoto(
+    obsId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -514,12 +646,15 @@ export default function App() {
       if (!check.isAcceptable) {
         setBanner({
           kind: "warn",
-          text: `Foto posterior insuficiente (${check.issues.join(", ")}). Repite la foto.`,
+          text: `Foto posterior insuficiente: ${formatPhotoIssues(check.issues)}.`,
         });
         return;
       }
       const fd = new FormData();
-      fd.append("closure_note", (reviewNote[obsId] ?? "").trim() || "Foto posterior adjuntada.");
+      fd.append(
+        "closure_note",
+        (reviewNote[obsId] ?? "").trim() || "Foto posterior adjuntada."
+      );
       fd.append("photo", check.blob, "after.jpg");
       const r = await fetch(`/api/v1/observations/${obsId}/close`, {
         method: "POST",
@@ -527,12 +662,15 @@ export default function App() {
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       setBanner({
-        kind: "ok",
-        text: "Foto posterior adjuntada. NO cierra automáticamente: requiere aprobación humana.",
+        kind: "info",
+        text: "Foto posterior guardada. Falta tu validación humana para cerrar el hallazgo.",
       });
       loadInbox();
-    } catch (err) {
-      setBanner({ kind: "danger", text: `Error subiendo foto posterior: ${(err as Error).message}` });
+    } catch {
+      setBanner({
+        kind: "danger",
+        text: "No se pudo subir la foto posterior. Revisa tu conexión e intenta de nuevo.",
+      });
     } finally {
       e.target.value = "";
     }
@@ -544,16 +682,21 @@ export default function App() {
     const nextStatus = isPaused ? "IN_PROGRESS" : "PAUSED";
     const updatedSnap: SessionSnapshot = {
       ...session,
-      session: { ...session.session, status: nextStatus, updated_at: new Date().toISOString() },
+      session: {
+        ...session.session,
+        status: nextStatus,
+        updated_at: new Date().toISOString(),
+      },
     };
     await saveLocalSession(updatedSnap);
     setSession(updatedSnap);
     if (navigator.onLine) {
       try {
         const endpoint = isPaused ? "resume" : "pause";
-        const r = await fetch(`/api/v1/sessions/${session.session.session_id}/${endpoint}`, {
-          method: "POST",
-        });
+        const r = await fetch(
+          `/api/v1/sessions/${session.session.session_id}/${endpoint}`,
+          { method: "POST" }
+        );
         if (r.ok) {
           const snap = (await r.json()) as SessionSnapshot;
           await saveLocalSession(snap);
@@ -565,12 +708,17 @@ export default function App() {
     }
     setBanner({
       kind: isPaused ? "ok" : "warn",
-      text: isPaused ? "Visita retomada desde el último estado guardado." : "Visita pausada y guardada en el equipo.",
+      text: isPaused
+        ? "Visita retomada desde el último punto guardado."
+        : "Visita pausada y guardada en este equipo.",
     });
   }
 
-  async function handleHumanReview(obsId: string, decision: "APPROVE_CLOSE" | "REOPEN") {
-    const note = (reviewNote[obsId] ?? "").trim() || "Decisión registrada en bandeja.";
+  async function handleHumanReview(
+    obsId: string,
+    decision: "APPROVE_CLOSE" | "REOPEN",
+    rationale: string
+  ): Promise<boolean> {
     try {
       const r = await fetch(`/api/v1/observations/${obsId}/review`, {
         method: "POST",
@@ -582,419 +730,142 @@ export default function App() {
           decision,
           actor_id: assignment?.manager_name ?? "Encargado Obra",
           actor_role: "SITE_MANAGER",
-          rationale: note,
+          rationale,
         }),
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       setBanner({
         kind: "ok",
-        text: decision === "APPROVE_CLOSE" ? "Cierre aprobado por humano." : "Observación reabierta.",
+        text:
+          decision === "APPROVE_CLOSE"
+            ? "Hallazgo cerrado y verificado por el Encargado de Obra."
+            : "Hallazgo reabierto para nueva corrección en terreno.",
       });
       loadInbox();
-    } catch (err) {
-      setBanner({ kind: "danger", text: `Error registrando decisión: ${(err as Error).message}` });
+      return true;
+    } catch {
+      setBanner({
+        kind: "danger",
+        text: "No se pudo registrar la decisión. Revisa tu conexión e intenta de nuevo.",
+      });
+      return false;
     }
   }
 
-  const activeCtrl = useMemo(() => {
-    if (!session) return null;
-    if (selectedInstanceId) {
-      const picked = session.controls.find((c) => c.instance_id === selectedInstanceId);
-      if (picked) return picked;
+  function handleSelectControl(instanceId: string) {
+    resetCaptureDraft();
+    setSelectedInstanceId(instanceId);
+    const picked = session?.controls.find((c) => c.instance_id === instanceId);
+    if (picked) {
+      setBanner({ kind: "info", text: `Abriendo paso: ${picked.title}.` });
+      speakSpanish(picked.voice_prompt);
     }
-    return session.next_control ?? null;
-  }, [session, selectedInstanceId]);
+  }
+
+  if (role === null) {
+    return (
+      <RoleGate
+        online={online}
+        pendingInboxCount={inboxPendingObs.length}
+        pendingOpsCount={pendingOpsCount}
+        onSelectRole={handleSelectRole}
+      />
+    );
+  }
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <h1>🦅 Águila 2.0</h1>
-          <p>Copiloto de inspección en terreno · Equipo 1X100</p>
-        </div>
-        <div className="row">
-          <span className={`pill ${online ? "ok" : "warn"}`}>
-            {online ? "En línea" : "Sin señal (Offline)"}
-          </span>
-          <span className={`pill ${pendingOpsCount > 0 ? "info" : "ok"}`}>
-            Cola: {pendingOpsCount}
-          </span>
-        </div>
-      </header>
+    <div
+      className={`app-root ${
+        role === "inspector" ? "role-inspector" : "role-manager"
+      }`}
+    >
+      <AppHeader
+        role={role}
+        online={online}
+        pendingOpsCount={pendingOpsCount}
+        onChangeRole={handleClearRole}
+        onSyncQueue={syncOutbox}
+      />
 
-      <nav className="tabs">
-        <button className={`tab ${tab === "terreno" ? "active" : ""}`} onClick={() => setTab("terreno")}>
-          Terreno
-        </button>
-        <button
-          className={`tab ${tab === "bandeja" ? "active" : ""}`}
-          onClick={() => {
-            setTab("bandeja");
-            loadInbox();
-          }}
-        >
-          Bandeja ({inboxPendingObs.length})
-        </button>
-        <button
-          className={`tab ${tab === "futuro" ? "active" : ""}`}
-          onClick={() => {
-            setTab("futuro");
-            loadScorecards();
-          }}
-        >
-          Histórico
-        </button>
-      </nav>
-
-      {banner && <div className={`banner ${banner.kind}`}>{banner.text}</div>}
-
-      {tab === "terreno" && (
-        <>
-          <section className="card">
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <div>
-                <strong>Preparación offline</strong>
-                <div className="muted">
-                  {preloadedAt
-                    ? `Protocolo v${protocols?.protocol_version} cacheado`
-                    : "Sin precarga local todavía"}
-                </div>
-              </div>
-              <div className="row">
-                <button className="btn" onClick={prepareOffline}>
-                  Preparar visita offline
-                </button>
-                <button className="btn primary" onClick={syncOutbox} disabled={!online}>
-                  Sincronizar ahora
-                </button>
-              </div>
-            </div>
-            {!assignment && (
-              <div className="banner" style={{ marginTop: 10 }}>
-                Falta asignar encargado de obra. Los avisos quedarán pendientes hasta asignarlo.
-              </div>
-            )}
-          </section>
-
-          {!session ? (
-            <section className="card">
-              <h2>Iniciar nueva visita guiada</h2>
-              <div className="field">
-                <label>Unidad / Departamento</label>
-                <input value={unitId} onChange={(e) => setUnitId(e.target.value)} />
-              </div>
-              <div className="field">
-                <label>Inspector</label>
-                <input value={inspectorId} onChange={(e) => setInspectorId(e.target.value)} />
-              </div>
-              <div className="field">
-                <label>Recintos incluidos</label>
-                <div className="row">
-                  {protocols &&
-                    Object.entries(protocols.rooms).map(([code, room]) => {
-                      const active = selectedRooms.includes(code);
-                      return (
-                        <button
-                          key={code}
-                          type="button"
-                          className={`btn ${active ? "primary" : ""}`}
-                          onClick={() =>
-                            setSelectedRooms((prev) =>
-                              prev.includes(code)
-                                ? prev.filter((x) => x !== code)
-                                : [...prev, code]
-                            )
-                          }
-                        >
-                          {room.room_name}
-                        </button>
-                      );
-                    })}
-                </div>
-              </div>
-              <button
-                className="btn ok"
-                onClick={startSession}
-                disabled={selectedRooms.length === 0}
-              >
-                Iniciar visita y congelar alcance
-              </button>
-            </section>
-          ) : (
-            <>
-              <section className="card">
-                <div className="row" style={{ justifyContent: "space-between" }}>
-                  <div>
-                    <strong>{session.session.unit_id}</strong> ·{" "}
-                    <span className="muted">v{session.session.protocol_version}</span>
-                  </div>
-                  <div className="row">
-                    <button className="btn warn" onClick={handleTogglePause}>
-                      {session.session.status === "PAUSED" ? "Retomar visita" : "Pausar"}
-                    </button>
-                    <button className="btn" onClick={() => setSession(null)}>
-                      Nueva visita
-                    </button>
-                  </div>
-                </div>
-                <div className="grid-metrics">
-                  <div className="metric">
-                    <div className="val">{session.metrics.applicable_a}</div>
-                    <div className="lbl">Aplicables (A)</div>
-                  </div>
-                  <div className="metric">
-                    <div className="val">{session.metrics.evaluated_e}</div>
-                    <div className="lbl">Evaluados (E)</div>
-                  </div>
-                  <div className="metric">
-                    <div className="val">{session.metrics.pending_p}</div>
-                    <div className="lbl">Pendientes (P)</div>
-                  </div>
-                  <div className="metric">
-                    <div className="val">{session.metrics.completeness_label}</div>
-                    <div className="lbl">Completitud</div>
-                  </div>
-                  <div className="metric">
-                    <div className="val">{session.metrics.compliance_label}</div>
-                    <div className="lbl">Cumplimiento</div>
-                  </div>
-                  <div className="metric">
-                    <div className="val">{session.metrics.not_applicable_na}</div>
-                    <div className="lbl">No aplica</div>
-                  </div>
-                </div>
-              </section>
-
-              {activeCtrl ? (
-                <section className="card">
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <span className={`pill ${activeCtrl.severity === "CRITICAL" ? "danger" : "warn"}`}>
-                      {activeCtrl.severity}
-                    </span>
-                    <button
-                      className="btn"
-                      onClick={() => speakSpanish(activeCtrl.voice_prompt)}
-                    >
-                      Repetir por voz
-                    </button>
-                  </div>
-                  <h2 style={{ marginTop: 8 }}>{activeCtrl.title}</h2>
-                  <p>{activeCtrl.voice_prompt}</p>
-                  <p className="muted">{activeCtrl.tolerance_ref}</p>
-                  <p className="muted">
-                    Evidencia exigida: {activeCtrl.required_evidence.join(", ")}
-                  </p>
-
-                  {activeCtrl.required_evidence.includes("AUDIO_TAP") && (
-                    <div className="field">
-                      <button
-                        className="btn primary"
-                        onClick={handleTapRecord}
-                        disabled={recording}
-                      >
-                        {recording ? "Grabando 3s..." : "Grabar golpe cerámica (3s)"}
-                      </button>
-                      {tapCapture && <div className="muted" style={{ marginTop: 4 }}>{tapCapture.message}</div>}
-                    </div>
-                  )}
-
-                  {activeCtrl.required_evidence.includes("PHYSICAL_CONFIRM") && (
-                    <label className="row" style={{ marginBottom: 10 }}>
-                      <input
-                        type="checkbox"
-                        style={{ width: "auto" }}
-                        checked={physicalConfirmed}
-                        onChange={(e) => setPhysicalConfirmed(e.target.checked)}
-                      />
-                      Confirmo que realicé la prueba física del diferencial
-                    </label>
-                  )}
-
-                  <div className="field">
-                    <label>Fotografía de evidencia</label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      onChange={handlePhotoPick}
-                    />
-                    {photoCheck && (
-                      <img src={photoCheck.previewUrl} alt="Vista previa" className="preview-img" />
-                    )}
-                  </div>
-
-                  <div className="field">
-                    <label>Observación del inspector</label>
-                    <textarea
-                      rows={2}
-                      value={inspectorText}
-                      onChange={(e) => setInspectorText(e.target.value)}
-                      placeholder="Describe lo observado (confirmación humana)..."
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Motivo (si postergas o marcas no aplicable)</label>
-                    <input
-                      value={reasonText}
-                      onChange={(e) => setReasonText(e.target.value)}
-                      placeholder="Ej. sin agua en red / recinto cerrado"
-                    />
-                  </div>
-
-                  <div className="row">
-                    <button className="btn ok" onClick={() => submitControlAction("CONFORMANT")}>
-                      Conforme
-                    </button>
-                    <button className="btn danger" onClick={() => submitControlAction("OBSERVED")}>
-                      Registrar hallazgo
-                    </button>
-                    <button className="btn warn" onClick={() => submitControlAction("DEFERRED")}>
-                      Postergar
-                    </button>
-                    <button className="btn" onClick={() => submitControlAction("NOT_APPLICABLE")}>
-                      No aplica
-                    </button>
-                  </div>
-                </section>
-              ) : (
-                <section className="card">
-                  <h2>Recorrido completado</h2>
-                  <p className="muted">No quedan controles pendientes en el alcance.</p>
-                </section>
-              )}
-
-              {session.omitted_controls.length > 0 && (
-                <section className="card">
-                  <h3>Controles omitidos / pendientes ({session.omitted_controls.length})</h3>
-                  {session.omitted_controls.map((om) => (
-                    <button
-                      key={om.instance_id}
-                      type="button"
-                      className="list-item"
-                      style={{ width: "100%", textAlign: "left", cursor: "pointer", color: "inherit" }}
-                      onClick={() => {
-                        setSelectedInstanceId(om.instance_id);
-                        setBanner({ kind: "ok", text: `Retomando control: ${om.title}.` });
-                      }}
-                    >
-                      <strong>{om.title}</strong> ({om.control_state})
-                      <div className="muted">{om.reason} · Toca para retomar</div>
-                    </button>
-                  ))}
-                </section>
-              )}
-
-              <section className="card">
-                <button className="btn primary" onClick={requestReport}>
-                  {session.metrics.pending_p === 0
-                    ? "Enviar informe completo al encargado"
-                    : "Enviar informe parcial al encargado"}
-                </button>
-              </section>
-            </>
-          )}
-        </>
-      )}
-
-      {tab === "bandeja" && (
-        <>
-          {!assignment && (
-            <div className="banner">Falta asignar encargado de obra.</div>
-          )}
-          <section className="card">
-            <h2>Informes versionados</h2>
-            {inboxReports.length === 0 ? (
-              <p className="muted">Aún no hay informes sincronizados.</p>
+      <main className="app-main">
+        {banner && (
+          <div className={`banner ${banner.kind}`} role="status" aria-live="polite">
+            {banner.kind === "ok" ? (
+              <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+            ) : banner.kind === "info" ? (
+              <Info size={18} style={{ flexShrink: 0, marginTop: 2 }} />
             ) : (
-              inboxReports.map((rep) => (
-                <div key={rep.report_id} className="list-item">
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <strong>
-                      {rep.unit_id} · v{rep.version_no} ({rep.report_state})
-                    </strong>
-                    <span className="pill info">{rep.delivery_status}</span>
-                  </div>
-                  <div className="muted">
-                    Completitud: {rep.metrics.completeness_label} ({rep.metrics.evaluated_e}/{rep.metrics.applicable_a}) ·
-                    Cumplimiento: {rep.metrics.compliance_label} ({rep.metrics.conformant_c}/{rep.metrics.evaluated_e})
-                  </div>
-                  {rep.recipient_warning && (
-                    <div className="banner" style={{ marginTop: 6 }}>{rep.recipient_warning}</div>
-                  )}
-                </div>
-              ))
+              <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
             )}
-          </section>
+            <span>{banner.text}</span>
+          </div>
+        )}
 
-          <section className="card">
-            <h2>Hallazgos pendientes de revisión humana</h2>
-            <p className="muted">Una foto posterior o salida IA no cierra automáticamente el hallazgo.</p>
-            {inboxPendingObs.length === 0 ? (
-              <p className="muted">Sin hallazgos pendientes.</p>
-            ) : (
-              inboxPendingObs.map((obs) => (
-                <div key={obs.observation_id} className="list-item">
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <strong>{obs.unit_id} · {obs.step_code}</strong>
-                    <span className="pill warn">{obs.review_status}</span>
-                  </div>
-                  <div>{obs.inspector_note || obs.summary}</div>
-                  {obs.acoustic_classification && (
-                    <div className="muted">Indicio FFT (no vinculante): {obs.acoustic_classification}</div>
-                  )}
-                  {obs.contract_match_verified && (
-                    <div className="muted">Ref. contrato (P1): {obs.contract_code} · {obs.clause_ref}</div>
-                  )}
-                  <div className="field" style={{ marginTop: 8 }}>
-                    <label>Adjuntar foto posterior (no cierra automáticamente)</label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      onChange={(e) => handleAttachClosurePhoto(obs.observation_id, e)}
-                    />
-                  </div>
-                  <div className="field" style={{ marginTop: 8 }}>
-                    <input
-                      placeholder="Fundamento de decisión humana..."
-                      value={reviewNote[obs.observation_id] ?? ""}
-                      onChange={(e) =>
-                        setReviewNote((p) => ({ ...p, [obs.observation_id]: e.target.value }))
-                      }
-                    />
-                  </div>
-                  <div className="row">
-                    <button className="btn ok" onClick={() => handleHumanReview(obs.observation_id, "APPROVE_CLOSE")}>
-                      Aprobar cierre (humano)
-                    </button>
-                    <button className="btn danger" onClick={() => handleHumanReview(obs.observation_id, "REOPEN")}>
-                      Reabrir
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </section>
-        </>
-      )}
-
-      {tab === "futuro" && (
-        <section className="card">
-          <h2>Módulo futuro: desempeño histórico de contratistas</h2>
-          <p className="muted">
-            Conservado fuera del recorrido P0. No automatiza vetos, pagos ni liberaciones.
-            FTR/SLA/Reincidencia no miden completitud contractual por sí solos.
-          </p>
-          {scorecards.map((sc) => (
-            <div key={String(sc.subcontractor_id)} className="list-item">
-              <strong>{String(sc.company_name)}</strong> · N={String(sc.sample_size_n)} ·{" "}
-              <span className="pill info">{String(sc.certainty_level)}</span>{" "}
-              <span className="pill">{String(sc.recommendation)}</span>
-              <div className="muted">Score calidad: {String(sc.score)}/100</div>
-            </div>
-          ))}
-        </section>
-      )}
+        {role === "inspector" ? (
+          <InspectorWorkspace
+            online={online}
+            protocols={protocols}
+            assignment={assignment}
+            preloadedAt={preloadedAt}
+            pendingOpsCount={pendingOpsCount}
+            session={session}
+            activeCtrl={activeCtrl}
+            unitId={unitId}
+            inspectorId={inspectorId}
+            selectedRooms={selectedRooms}
+            inspectorText={inspectorText}
+            reasonText={reasonText}
+            physicalConfirmed={physicalConfirmed}
+            tapCapture={tapCapture}
+            photoCheck={photoCheck}
+            recording={recording}
+            onUnitIdChange={setUnitId}
+            onInspectorIdChange={setInspectorId}
+            onToggleRoom={(code) =>
+              setSelectedRooms((prev) =>
+                prev.includes(code)
+                  ? prev.filter((x) => x !== code)
+                  : [...prev, code]
+              )
+            }
+            onStartSession={startSession}
+            onClearSession={() => {
+              resetCaptureDraft();
+              setSelectedInstanceId(null);
+              setSession(null);
+            }}
+            onTogglePause={handleTogglePause}
+            onPrepareOffline={prepareOffline}
+            onSyncOutbox={syncOutbox}
+            onSpeakPrompt={speakSpanish}
+            onRecordTap={handleTapRecord}
+            onPhotoPick={handlePhotoPick}
+            onPhysicalConfirmChange={setPhysicalConfirmed}
+            onInspectorTextChange={setInspectorText}
+            onReasonTextChange={setReasonText}
+            onSubmitAction={submitControlAction}
+            onSelectControl={handleSelectControl}
+            onRequestReport={requestReport}
+          />
+        ) : (
+          <ManagerWorkspace
+            online={online}
+            protocols={protocols}
+            assignment={assignment}
+            inboxReports={inboxReports}
+            inboxPendingObs={inboxPendingObs}
+            scorecards={scorecards}
+            reviewNote={reviewNote}
+            onReviewNoteChange={(obsId, note) =>
+              setReviewNote((prev) => ({ ...prev, [obsId]: note }))
+            }
+            onRefreshInbox={loadInbox}
+            onRefreshScorecards={loadScorecards}
+            onAttachClosurePhoto={handleAttachClosurePhoto}
+            onHumanReview={handleHumanReview}
+          />
+        )}
+      </main>
     </div>
   );
 }
