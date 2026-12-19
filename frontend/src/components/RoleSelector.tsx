@@ -3,7 +3,6 @@ import {
   ClipboardCheck,
   HardHat,
   RefreshCw,
-  ShieldCheck,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -15,6 +14,7 @@ interface RoleGateProps {
   pendingInboxCount: number;
   pendingOpsCount: number;
   onSelectRole: (role: AppRole) => void;
+  onGoLanding?: () => void;
 }
 
 /**
@@ -26,18 +26,25 @@ export function RoleGate({
   pendingInboxCount,
   pendingOpsCount,
   onSelectRole,
+  onGoLanding,
 }: RoleGateProps) {
   return (
     <main className="role-gate">
       <div className="role-gate-inner">
         <div className="role-gate-brand">
           <div className="role-gate-logo" aria-hidden="true">
-            <ShieldCheck size={28} />
+            <img
+              src="/icon-aguila.svg"
+              alt=""
+              width={56}
+              height={56}
+              className="brand-mark-img"
+            />
           </div>
           <div>
-            <h1 className="role-gate-title">Águila 2.0</h1>
+            <h1 className="role-gate-title">Águila</h1>
             <p className="role-gate-subtitle">
-              Inspección de terminaciones en obra · Equipo 1X100
+              Inspección de obra en terreno
             </p>
           </div>
         </div>
@@ -98,9 +105,13 @@ export function RoleGate({
             {online ? "En línea" : "Sin señal (modo terreno)"}
           </span>
           <p className="role-gate-note">
-            Paleta de colores provisional de alto contraste (identidad de marca
-            en definición).
+            Águila · Visión de altura para la obra
           </p>
+          {onGoLanding && (
+            <button type="button" className="back-landing-btn" onClick={onGoLanding}>
+              Volver a la portada
+            </button>
+          )}
         </div>
       </div>
     </main>
@@ -131,6 +142,13 @@ export function AppHeader({
     <header className="app-header">
       <div className="app-header-inner">
         <div className="header-left">
+          <img
+            src="/icon-aguila.svg"
+            alt="Águila"
+            width={28}
+            height={28}
+            className="header-brand-icon"
+          />
           <span className="role-chip">
             {isInspector ? <HardHat size={15} /> : <ClipboardCheck size={15} />}
             {isInspector ? "Inspector" : "Encargado"}

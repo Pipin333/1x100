@@ -1,0 +1,555 @@
+/* =====================================================================
+   Águila 2.0 — Landing Page ("Cordillera & Obra")
+   Mobile-first, alto contraste, cero imágenes externas, CLS = 0
+   ===================================================================== */
+
+.landing {
+  min-height: 100dvh;
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+  scroll-behavior: smooth;
+}
+
+.landing-container {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 var(--space-4);
+}
+
+/* Header */
+.landing-nav {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(28, 38, 46, 0.96);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.landing-nav-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 64px;
+}
+
+.landing-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #f8f7f4;
+  text-decoration: none;
+  font-weight: 800;
+  font-size: 1.15rem;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.landing-brand img {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: block;
+}
+
+.landing-brand-tag {
+  display: none;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(248, 247, 244, 0.72);
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.landing-nav-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: var(--brand-accent-bright);
+  color: var(--brand-primary-strong);
+  font-weight: 800;
+  font-size: 0.92rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out-expo), background-color 140ms ease;
+}
+
+.landing-nav-cta:hover {
+  background: #f5c318;
+}
+
+.landing-nav-cta:active {
+  transform: scale(0.98);
+}
+
+/* Hero */
+.landing-hero {
+  position: relative;
+  overflow: hidden;
+  min-height: 560px;
+  display: flex;
+  align-items: flex-end;
+  background-color: #1c262e;
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(17, 24, 30, 0.22) 0%,
+      rgba(17, 24, 30, 0.72) 52%,
+      rgba(17, 24, 30, 0.94) 100%
+    ),
+    url("/aguila-hero.jpg");
+  background-size: cover;
+  background-position: 72% 24%;
+  color: #f8f7f4;
+  padding: 140px 0 44px;
+  border-bottom: 4px solid var(--brand-accent-bright);
+}
+
+.landing-hero-grid {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+}
+
+.landing-hero-copy {
+  max-width: 600px;
+}
+
+.flow-strip-section {
+  padding: 28px 0 32px;
+  background: var(--surface-canvas);
+}
+
+.landing-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(234, 179, 8, 0.14);
+  border: 1px solid rgba(234, 179, 8, 0.42);
+  color: #fde047;
+  font-size: 0.82rem;
+  font-weight: 700;
+  margin-bottom: var(--space-3);
+}
+
+.landing-title {
+  margin: 0 0 var(--space-3);
+  font-size: clamp(2rem, 1.35rem + 3vw, 3.25rem);
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.landing-title-accent {
+  color: var(--brand-accent-bright);
+}
+
+.landing-lead {
+  margin: 0 0 var(--space-6);
+  font-size: clamp(1.02rem, 0.96rem + 0.35vw, 1.2rem);
+  line-height: 1.55;
+  color: #d6dde3;
+  max-width: 58ch;
+}
+
+.landing-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.landing-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 0 26px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--brand-accent-bright);
+  background: var(--brand-accent-bright);
+  color: #11181e;
+  font-weight: 800;
+  font-size: 1.04rem;
+  cursor: pointer;
+  transition: transform 150ms var(--ease-out-expo), background-color 150ms ease;
+}
+
+.landing-btn-primary:hover {
+  background: #f5c318;
+  transform: translateY(-1px);
+}
+
+.landing-btn-primary:active {
+  transform: scale(0.985);
+}
+
+.landing-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 0 24px;
+  border-radius: var(--radius-md);
+  border: 2px solid rgba(248, 247, 244, 0.55);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8f7f4;
+  font-weight: 700;
+  font-size: 1rem;
+  text-decoration: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.landing-btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: #f8f7f4;
+}
+
+/* Vista previa del flujo en Hero */
+.hero-flow-card {
+  background: rgba(255, 255, 255, 0.97);
+  color: var(--ink-primary);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.32);
+}
+
+.hero-flow-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: var(--space-3);
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--brand-primary);
+}
+
+.hero-flow-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.hero-flow-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border-left: 4px solid var(--brand-primary);
+}
+
+.hero-flow-item.accent {
+  border-left-color: var(--brand-accent);
+}
+
+.hero-flow-item.manager {
+  border-left-color: var(--role-manager-accent);
+}
+
+.hero-flow-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  color: var(--brand-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 1px 3px rgba(17, 24, 30, 0.08);
+}
+
+.hero-flow-item strong {
+  display: block;
+  font-size: 0.96rem;
+  margin-bottom: 2px;
+}
+
+.hero-flow-item span {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+/* Secciones */
+.landing-section {
+  padding: 52px 0;
+}
+
+.landing-section.surface-white {
+  background: var(--surface-card);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.landing-section-head {
+  max-width: 64ch;
+  margin-bottom: var(--space-6);
+}
+
+.landing-kicker {
+  display: inline-block;
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--brand-accent);
+  margin-bottom: 6px;
+}
+
+.landing-h2 {
+  margin: 0 0 var(--space-2);
+  font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2.15rem);
+  line-height: 1.15;
+  color: var(--ink-primary);
+}
+
+.landing-section-desc {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 1.02rem;
+  line-height: 1.55;
+}
+
+/* Grillas de tarjetas */
+.landing-grid-3 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+}
+
+.landing-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+}
+
+.stat-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-top: 4px solid var(--brand-accent);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+}
+
+.stat-value {
+  font-size: clamp(2rem, 1.6rem + 1.5vw, 2.75rem);
+  font-weight: 900;
+  line-height: 1.05;
+  color: var(--brand-primary);
+  margin-bottom: 6px;
+}
+
+.stat-label {
+  font-weight: 700;
+  font-size: 1rem;
+  color: var(--ink-primary);
+  margin-bottom: 4px;
+}
+
+.stat-source {
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.feature-card {
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-card);
+}
+
+.feature-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: var(--space-3);
+}
+
+.feature-card h3 {
+  margin: 0 0 6px;
+  font-size: 1.12rem;
+  color: var(--ink-primary);
+}
+
+.feature-card p {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.96rem;
+  line-height: 1.5;
+}
+
+.arch-card {
+  background: var(--surface-card);
+  border: 1.5px solid var(--border-subtle);
+  border-left: 5px solid var(--brand-primary);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-card);
+}
+
+.arch-card.edge {
+  border-left-color: var(--role-manager-accent);
+}
+
+.arch-card h3 {
+  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.12rem;
+}
+
+.arch-card ul {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--ink-secondary);
+  display: grid;
+  gap: 6px;
+}
+
+/* Cierre CTA */
+.landing-cta-band {
+  background: var(--brand-primary);
+  color: #f8f7f4;
+  border-radius: var(--radius-lg);
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  border-bottom: 4px solid var(--brand-accent-bright);
+}
+
+.landing-cta-band h2 {
+  margin: 0 0 8px;
+  color: #fff;
+  font-size: clamp(1.45rem, 1.2rem + 1vw, 2rem);
+}
+
+.landing-cta-band p {
+  margin: 0 auto var(--space-4);
+  max-width: 54ch;
+  color: #d6dde3;
+}
+
+.landing-footer {
+  padding: var(--space-6) 0;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+  font-size: 0.88rem;
+}
+
+.landing-footer-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+/* Enlace discreto para volver a la portada desde /app */
+.back-landing-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-primary);
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+@media (min-width: 640px) {
+  .landing-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .landing-footer-inner {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
+@media (min-width: 768px) {
+  .landing-hero {
+    min-height: 600px;
+    align-items: center;
+    background-image:
+      linear-gradient(
+        95deg,
+        rgba(17, 24, 30, 0.90) 0%,
+        rgba(17, 24, 30, 0.74) 42%,
+        rgba(17, 24, 30, 0.26) 72%,
+        rgba(17, 24, 30, 0.14) 100%
+      ),
+      url("/aguila-hero.jpg");
+    background-position: center 32%;
+    padding: 72px 0;
+  }
+
+  .landing-brand-tag {
+    display: inline-flex;
+  }
+
+  .landing-grid-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .landing-grid-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .landing-cta-band {
+    padding: 40px var(--space-6);
+  }
+}
+
+@media (min-width: 860px) {
+  .hero-flow-list {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (min-width: 980px) {
+  .landing-hero {
+    min-height: 640px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing {
+    scroll-behavior: auto;
+  }
+}

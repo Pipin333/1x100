@@ -46,7 +46,15 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
-export default function App({identity, onLogout}: {identity: Identity; onLogout: () => void}) {
+export default function App({
+  identity,
+  onLogout,
+  onGoLanding,
+}: {
+  identity: Identity;
+  onLogout: () => void;
+  onGoLanding?: () => void;
+}) {
   const DEFAULT_SITE_ID = identity.site_id;
   const [role, setRole] = useState<AppRole | null>(() => identity.development
     ? readSavedRole()
@@ -829,6 +837,7 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
         pendingInboxCount={inboxPendingObs.length}
         pendingOpsCount={pendingOpsCount}
         onSelectRole={handleSelectRole}
+        onGoLanding={onGoLanding}
       />
     );
   }

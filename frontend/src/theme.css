@@ -1,40 +1,42 @@
 /* =====================================================================
-   PALETA DE MARCA PROVISIONAL (pendiente de definición final del equipo)
-   Para aplicar la marca definitiva, modificar únicamente estos tokens.
+   Águila 2.0 — Paleta "Cordillera & Obra"
+   Intersección entre el hábitat del águila mora andina y la faena chilena.
+   Contrastes verificados WCAG AA/AAA para lectura bajo sol directo.
    ===================================================================== */
 :root {
-  --brand-primary: #1e3a5f;         /* Neutro industrial provisional (contraste >10:1 con blanco) */
-  --brand-primary-strong: #132844;
-  --brand-primary-soft: #e8eff7;
-  --brand-accent: #b84d08;          /* Acento provisional alto contraste (>5:1 con blanco) */
-  --brand-accent-soft: #fff2e6;
+  --brand-primary: #1c262e;         /* Plumaje Pizarra / Hormigón Oscuro (>15:1 sobre blanco) */
+  --brand-primary-strong: #11181e;  /* Basalto Cordillera */
+  --brand-primary-soft: #e7ecef;    /* Neblina Andina */
+  --brand-accent: #b45309;          /* Ocre Pico / Seguridad Obra (>5:1 sobre blanco) */
+  --brand-accent-bright: #eab308;   /* Iris Dorado (solo sobre fondos oscuros #1c262e) */
+  --brand-accent-soft: #fdf3e3;     /* Arena Seca */
 
   /* Diferenciación sutil por rol */
-  --role-inspector-accent: var(--brand-primary);
-  --role-inspector-tint: var(--brand-primary-soft);
-  --role-manager-accent: #0f5c5c;
-  --role-manager-tint: #e6f4f4;
+  --role-inspector-accent: #1c262e;
+  --role-inspector-tint: #e7ecef;
+  --role-manager-accent: #24473b;   /* Ciprés Andino */
+  --role-manager-tint: #e5efea;
 
   /* Diferenciación visual por tipo de tarea */
-  --task-acoustic-accent: #7c3aed;
-  --task-acoustic-soft: #f3ecff;
+  --task-acoustic-accent: #6d28d9;
+  --task-acoustic-soft: #f3eeff;
   --task-physical-accent: #b45309;
   --task-physical-soft: #fef3c7;
-  --task-visual-accent: #0369a1;
-  --task-visual-soft: #e0f2fe;
+  --task-visual-accent: #1d4e89;
+  --task-visual-soft: #e6f0fa;
 
-  /* Superficies y luminancia de alto contraste para sol directo */
-  --surface-canvas: #eef2f6;
+  /* Superficies y luminancia anti-deslumbramiento bajo sol directo */
+  --surface-canvas: #efece6;        /* Piedra Caliza / Yeso Cálido */
   --surface-card: #ffffff;
-  --surface-subtle: #f8fafc;
+  --surface-subtle: #f7f5f0;        /* Hormigón Claro */
   --surface-elevated: #ffffff;
-  --border-subtle: #cbd5e1;
-  --border-strong: #94a3b8;
+  --border-subtle: #d5d0c5;         /* Junta Mineral */
+  --border-strong: #9c9689;
 
-  /* Tintas (contraste >7:1 en texto clave sobre blanco) */
-  --ink-primary: #0f172a;
-  --ink-secondary: #334155;
-  --ink-muted: #475569;
+  /* Tintas (contraste >7:1 en texto clave sobre blanco y caliza) */
+  --ink-primary: #11181e;
+  --ink-secondary: #2e3842;
+  --ink-muted: #4b5563;
   --ink-on-dark: #ffffff;
 
   /* Estados semánticos fijos de obra (no dependen de la marca) */
@@ -66,6 +68,6 @@
 
   /* Curvas de transición */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.08);
-  --shadow-active: 0 10px 26px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-card: 0 2px 8px rgba(17, 24, 30, 0.06), 0 1px 2px rgba(17, 24, 30, 0.08);
+  --shadow-active: 0 10px 26px rgba(17, 24, 30, 0.11), 0 2px 6px rgba(17, 24, 30, 0.07);
 }
