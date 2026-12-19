@@ -34,6 +34,7 @@ from aguila.backend.notifier import (
     OutboxDispatcher,
     SimulatedTelegramChannel,
 )
+from aguila.backend.normativa import build_normativa_router
 from aguila.backend.reporting import ReceptionReportBuilder
 from aguila.backend.storage import AguilaV2Storage
 from aguila.domain.acoustic import analyze_ceramic_tap_wav
@@ -202,6 +203,8 @@ def create_app(
     app.state.storage = storage
     app.state.dispatcher = dispatcher
     app.state.vault = vault
+    # Catálogo normativo OGUC: solo lectura, separado del flujo de terminaciones.
+    app.include_router(build_normativa_router())
 
     def _require_protocols() -> InspectionProtocolsConfig:
         if not proto_res.is_valid or protocols is None:
