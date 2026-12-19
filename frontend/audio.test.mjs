@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fingerprint, compare } from './src/lib/tapSpectrum.ts'
+import { fingerprint, compare, TapInconclusiveError } from './src/lib/tapSpectrum.ts'
 
 function taps(rate, hz, gain = 0.6, count = 3) {
   const audio = new Float32Array(3 * rate)
@@ -42,7 +42,33 @@ for (const rate of [44100, 48000]) {
   }
   for (const [name, capture] of Object.entries(invalid)) {
     test(rate + ' Hz rejects ' + name, () => {
-      assert.equal(fingerprint(capture(), rate), null)
+      assert.throws(() => fingerprint(capture(), rate), error =>
+        error instanceof TapInconclusiveError && error.state === 'INCONCLUSIVE' && /Repite/.test(error.message))
     })
   }
 }
+
+test('a damaged or non-normalized reference cannot become a false DIFFERENT', () => {
+  const valid = profile(44100, 500)
+  const invalid = [[NaN, ...valid.slice(1)], [-1, ...valid.slice(1)], valid.slice(1), valid.map(v => v * 2)]
+  const sparse = [...valid]; delete sparse[0]; invalid.push(sparse)
+  for (const reference of invalid) assert.throws(() => compare(reference, valid), TapInconclusiveError)
+})
+
+test('distance inside the experimental uncertainty band asks for a repeat', () => {
+  const reference = [1, ...Array(11).fill(0)]
+  const ambiguous = [0.75, 0.25, ...Array(10).fill(0)]
+  assert.throws(() => compare(reference, ambiguous), /cercana al límite/)
+  assert.equal(compare(reference, [0.80, 0.20, ...Array(10).fill(0)]), 'SIMILAR')
+  assert.equal(compare(reference, [0.70, 0.30, ...Array(10).fill(0)]), 'DIFFERENT')
+})
+
+test('a weak tap in noisy surroundings is inconclusive', () => {
+  const rate = 48000
+  const audio = taps(rate, 500, 0.6)
+  for (let i = 0; i < audio.length; i++) {
+    if (i >= rate * 2.5) audio[i] *= 0.13
+    audio[i] += 0.045 * Math.sin(2 * Math.PI * 312 * i / rate)
+  }
+  assert.throws(() => fingerprint(audio, rate), TapInconclusiveError)
+})

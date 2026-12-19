@@ -87,6 +87,9 @@ export interface Observation {
   room_code: string;
   room_label?: string | null;
   step_code: string;
+  specialty: string;
+  subcontractor_id: string;
+  recommended_action: string;
   severity: "CRITICAL" | "HIGH";
   status: string;
   review_status: string;

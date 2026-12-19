@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { groupOpenObservations, ReworkPreview } from "./ReworkPreview";
 import {
   AlertTriangle,
   BarChart3,
@@ -145,6 +146,8 @@ export function ManagerWorkspace({
             </button>
           </div>
 
+          <ReworkPreview observations={inboxPendingObs} />
+
           {inboxPendingObs.length === 0 ? (
             <section className="card">
               <div className="empty-state">
@@ -168,7 +171,10 @@ export function ManagerWorkspace({
               </div>
             </section>
           ) : (
-            inboxPendingObs.map((obs) => {
+            groupOpenObservations(inboxPendingObs).map(([group, observations]) => (
+              <section key={group} aria-label={group}>
+                <h3 style={{margin:"12px 0 8px"}}>{group} ({observations.length})</h3>
+                {observations.map((obs) => {
               const stepTitle = formatStepTitle(
                 obs.step_code,
                 obs.room_code,
@@ -327,7 +333,9 @@ export function ManagerWorkspace({
                   </div>
                 </article>
               );
-            })
+                })}
+              </section>
+            ))
           )}
         </>
       )}
