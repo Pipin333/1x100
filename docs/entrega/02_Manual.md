@@ -1,6 +1,6 @@
 # Águila | Manual del equipo 1X100
 
-Hack CChC 2026 · Track 2 · 19 de diciembre de 2026 · Versión de referencia [cfc7a95](https://github.com/hack-cchc-2026/1x100/tree/cfc7a95)
+Hack CChC 2026 · Track 2 · 19 de diciembre de 2026 · Versión de referencia [f2cdc74](https://github.com/hack-cchc-2026/1x100/tree/f2cdc74)
 
 **Objetivo del domingo.** Mostrar cómo el jefe de obra puede comprobar qué falta por inspeccionar, elegir una reparación y revisar el resultado antes de entregar un departamento. El lunes proponemos iniciar un piloto acompañado con datos de ejemplo.
 
@@ -177,14 +177,14 @@ En la hoja Piloto, registrar un código de par anónimo, método, controles apli
 
 ## 8. Entrega y continuidad técnica
 
-**Corte de trabajo.** Ensayo del PR #35 en cfc7a95 sobre la entrega del #33. El documento de traspaso original es histórico. La decisión vigente del equipo es excluir Florence. No se desplegó código al preparar esta entrega.
+**Corte de trabajo.** Pruebas locales en f2cdc74, con el control eléctrico de zona húmeda del PR #46. El documento de traspaso original es histórico. La decisión vigente del equipo es excluir Florence. No se desplegó código al preparar esta entrega.
 
 | Comprobación | Resultado y alcance |
 |---|---|
-| Pruebas locales | Pasaron 87 pruebas con PostgreSQL temporal. Con SQLite pasaron 84 y se omitieron las 3 de integración. El ensayo local verifica los importes y los dos plazos del 302. |
-| Interfaz | 28 pruebas de Node aprobadas en cfc7a95. Se verificó además la generación local de ambos informes y el manejo de un JSON inválido. |
-| Acceso público | Portada, aplicación y salud respondieron HTTP 200. El plano de ejemplo respondió como PDF. El QR se decodificó como https://aguila.feliperiquel.me. |
-| API publicada | El esquema anuncia las rutas de conversación, revisión normativa, opciones, plan de reparación y desempeño. Falta confirmar la versión exacta desplegada y el recorrido completo. |
+| Pruebas locales | Pasaron 108 pruebas de backend con PostgreSQL temporal habilitado, incluidas las tres de integración. El ensayo local verifica los importes y los dos plazos del 302. |
+| Interfaz | 33 pruebas de Node aprobadas en f2cdc74. Se verificó además la generación local de ambos informes y el manejo de un JSON inválido. |
+| Acceso público (corte anterior) | Portada, aplicación y salud respondieron HTTP 200. El plano de ejemplo respondió como PDF. El QR se decodificó como https://aguila.feliperiquel.me. |
+| API publicada (corte anterior) | El esquema anuncia las rutas de conversación, revisión normativa, opciones, plan de reparación y desempeño. Falta confirmar la versión exacta desplegada y el recorrido completo. |
 | Pendientes del piloto | Probar identidad Supabase real, aislamiento, persistencia y restauración de fotos y audio. Medir latencia, limitar cargas, validar el calendario de obra y revisar criterios con profesionales. |
 
 ### Checklist de salida
@@ -196,4 +196,4 @@ En la hoja Piloto, registrar un código de par anónimo, método, controles apli
 
 ### Fuentes y material de apoyo
 
-[Repositorio al corte](https://github.com/hack-cchc-2026/1x100/tree/cfc7a95) · [Documentación histórica y gráficos de AGY](../negocio/) · [Guion editable](02_Manual.md)
+[Repositorio al corte](https://github.com/hack-cchc-2026/1x100/tree/f2cdc74) · [Documentación histórica y gráficos de AGY](../negocio/) · [Guion editable](02_Manual.md)
