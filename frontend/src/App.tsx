@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { InspectorWorkspace } from "./components/InspectorWorkspace";
 import { ManagerWorkspace } from "./components/ManagerWorkspace";
 import { AppHeader, RoleGate, type AppRole } from "./components/RoleSelector";
+import { planInstanceId, type InspectionPlan } from "./lib/planRooms";
 import { compare } from "./lib/tapSpectrum";
 import { recordTap3Seconds, type TapCaptureResult } from "./lib/audioTap";
 import {
@@ -321,7 +322,7 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
     };
   }, []);
 
-  async function startSession() {
+  async function startSession(plan?: InspectionPlan) {
     if (!protocols) {
       setBanner({
         kind: "danger",
@@ -332,12 +333,15 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
     const sid = makeId("ses");
     const nowIso = new Date().toISOString();
     const controls: ControlInstance[] = [];
-    for (const rcode of selectedRooms) {
+    const codes = plan ? plan.rooms.map(r => r.room_code) : selectedRooms;
+    for (const [index, rcode] of codes.entries()) {
+      const label = plan?.rooms[index].label;
       const room = protocols.rooms[rcode];
       if (!room) continue;
       for (const s of [...room.steps].sort((a, b) => a.order - b.order)) {
         controls.push({
-          instance_id: `${sid}__${rcode}__${s.step_code}`,
+          room_label: label,
+          instance_id: plan ? planInstanceId(sid, index, s.step_code) : `${sid}__${rcode}__${s.step_code}`,
           session_id: sid,
           room_code: rcode,
           step_code: s.step_code,
@@ -347,7 +351,7 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
           required_evidence: s.required_evidence,
           specialty: s.specialty,
           severity: s.severity,
-          voice_prompt: s.voice_prompt,
+          voice_prompt: label ? label + ". " + s.voice_prompt : s.voice_prompt,
           tolerance_ref: s.tolerance_ref,
           remediation_template: s.remediation_template,
           is_applicable: true,
@@ -364,7 +368,8 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
         session_id: sid,
         site_id: DEFAULT_SITE_ID,
         unit_id: unitId.trim().toUpperCase(),
-        room_codes: selectedRooms,
+        room_codes: codes,
+        plan,
         protocol_version: protocols.protocol_version,
         inspector_id: inspectorId.trim() || "inspector_terreno",
         status: "IN_PROGRESS",
@@ -399,7 +404,7 @@ export default function App({identity, onLogout}: {identity: Identity; onLogout:
         session_id: sid,
         site_id: DEFAULT_SITE_ID,
         unit_id: snap.session.unit_id,
-        room_codes: selectedRooms,
+        ...(plan ? {plan} : {room_codes: codes}),
         inspector_id: snap.session.inspector_id,
       },
       captured_at_local: nowIso,

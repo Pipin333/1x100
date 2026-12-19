@@ -344,6 +344,7 @@ class AguilaV2Storage:
                 return got
 
             frozen_scope = {
+                "plan": session.plan.model_dump() if session.plan else None,
                 "room_codes": session.room_codes,
                 "protocol_version": session.protocol_version,
                 "instance_ids": [c.instance_id for c in controls],
@@ -402,6 +403,7 @@ class AguilaV2Storage:
             site_id=row["site_id"],
             unit_id=row["unit_id"],
             room_codes=json.loads(row["room_codes_json"]),
+            plan=json.loads(row["frozen_scope_json"]).get("plan"),
             protocol_version=row["protocol_version"],
             inspector_id=row["inspector_id"],
             status=row["status"],
@@ -426,6 +428,7 @@ class AguilaV2Storage:
                 site_id=r["site_id"],
                 unit_id=r["unit_id"],
                 room_codes=json.loads(r["room_codes_json"]),
+                plan=json.loads(r["frozen_scope_json"]).get("plan"),
                 protocol_version=r["protocol_version"],
                 inspector_id=r["inspector_id"],
                 status=r["status"],
@@ -454,7 +457,8 @@ class AguilaV2Storage:
                 "SELECT payload_json FROM control_instances WHERE session_id = ? ORDER BY room_code, step_code, instance_id",
                 (session_id,),
             ).fetchall()
-        return [ControlInstance.model_validate_json(r["payload_json"]) for r in rows]
+        controls = [ControlInstance.model_validate_json(r["payload_json"]) for r in rows]
+        return sorted(controls, key=lambda c: (c.room_index, c.room_code, c.step_order, c.step_code))
 
     def get_control_instance(self, instance_id: str) -> ControlInstance | None:
         """Obtiene una instancia de control individual."""

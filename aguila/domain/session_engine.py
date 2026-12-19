@@ -80,14 +80,14 @@ def select_next_control(instances: Iterable[ControlInstance]) -> ControlInstance
     ]
     if not candidates:
         return None
-    candidates.sort(key=lambda i: (priority[i.control_state], i.room_code, i.step_order, i.step_code))
+    candidates.sort(key=lambda i: (priority[i.control_state], i.room_index, i.room_code, i.step_order, i.step_code))
     return candidates[0]
 
 
 def list_omitted_controls(instances: Iterable[ControlInstance]) -> list[dict[str, object]]:
     """Lista controles aplicables aún no completados con su motivo."""
     omitted: list[dict[str, object]] = []
-    for inst in sorted(instances, key=lambda i: (i.room_code, i.step_order, i.step_code)):
+    for inst in sorted(instances, key=lambda i: (i.room_index, i.room_code, i.step_order, i.step_code)):
         if not inst.is_applicable or inst.control_state in ("CONFORMANT", "OBSERVED", "NOT_APPLICABLE"):
             continue
         if inst.control_state == "DEFERRED":
@@ -101,6 +101,7 @@ def list_omitted_controls(instances: Iterable[ControlInstance]) -> list[dict[str
             {
                 "instance_id": inst.instance_id,
                 "room_code": inst.room_code,
+                "room_label": inst.room_label,
                 "step_code": inst.step_code,
                 "title": inst.title,
                 "control_state": inst.control_state,

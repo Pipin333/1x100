@@ -217,6 +217,27 @@ class ClosureVerificationResult(BaseModel):
     notes: str
 
 
+class PlanRoom(BaseModel):
+    """Recinto físico confirmado y protocolo que se le aplica."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    label: str = Field(min_length=1, max_length=100)
+    page: int = Field(ge=1, le=40)
+    room_code: str = Field(min_length=1, max_length=80)
+
+
+class InspectionPlan(BaseModel):
+    """Alcance revisado en el dispositivo sin transferir el PDF original."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    filename: str = Field(min_length=1, max_length=255)
+    revision: str = Field(min_length=1, max_length=60)
+    sha256: str = Field(pattern="^[0-9a-f]{64}$")
+    confirmed: Literal[True]
+    protocol_version: str = Field(min_length=1, max_length=64)
+    rooms: list[PlanRoom] = Field(min_length=1, max_length=100)
+
+
 class ObservationRecord(BaseModel):
     """Registro trazable de observación de calidad (contrato P1 opcional)."""
 
@@ -226,6 +247,7 @@ class ObservationRecord(BaseModel):
     site_id: str | None = None
     unit_id: str
     room_code: str
+    room_label: str | None = None
     step_code: str
     specialty: Specialty
     subcontractor_id: str = ""
@@ -265,7 +287,9 @@ class ControlInstance(BaseModel):
     instance_id: str
     session_id: str
     room_code: str
+    room_label: str | None = None
     step_code: str
+    room_index: int = 0
     step_order: int = 1
     title: str
     physical_element: str = "GENERAL"
@@ -314,6 +338,7 @@ class InspectionSession(BaseModel):
     site_id: str
     unit_id: str
     room_codes: list[str]
+    plan: InspectionPlan | None = None
     protocol_version: str
     inspector_id: str
     status: SessionStatus = "IN_PROGRESS"
@@ -350,6 +375,7 @@ class InspectionReportVersion(BaseModel):
     site_id: str
     unit_id: str
     room_codes: list[str]
+    plan: InspectionPlan | None = None
     inspector_id: str
     protocol_version: str
     recipient_name: str | None

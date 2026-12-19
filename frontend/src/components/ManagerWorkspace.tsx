@@ -174,7 +174,7 @@ export function ManagerWorkspace({
                 obs.room_code,
                 protocols
               );
-              const roomName = formatRoomName(obs.room_code, protocols);
+              const roomName = obs.room_label || formatRoomName(obs.room_code, protocols);
               const beforeIsImg = isImageUrl(obs.evidence_before_url);
               const beforeIsAudio = isAudioUrl(obs.evidence_before_url);
               const afterIsImg = isImageUrl(obs.evidence_after_url);
@@ -416,6 +416,13 @@ export function ManagerWorkspace({
                   </div>
                 </div>
 
+                {rep.plan && <details style={{marginTop:16,overflowWrap:"anywhere"}}>
+                  <summary>Plano {rep.plan.filename} · Rev. {rep.plan.revision}</summary>
+                  <ol>{rep.plan.rooms.map((room,i) => <li key={i}>
+                    {room.label} · Pág. {room.page} · {formatRoomName(room.room_code, protocols)}
+                  </li>)}</ol>
+                  <small>SHA-256 · {rep.plan.sha256}</small>
+                </details>}
                 {rep.recipient_warning && (
                   <div className="banner warn" style={{ marginTop: 10 }}>
                     {rep.recipient_warning}

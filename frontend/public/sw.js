@@ -1,4 +1,4 @@
-const CACHE_NAME = "aguila-shell-v4";
+const CACHE_NAME = "aguila-shell-v6";
 const SHELL_URLS = ["/", "/index.html", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
@@ -12,7 +12,7 @@ self.addEventListener("install", (event) => {
         const html = await page.text();
         const assets = Array.from(html.matchAll(/(?:href|src)=["'](\/assets\/[^"']+)["']/g),
           match => match[1]);
-        if (assets.length) await cache.addAll(assets);
+        if (assets.length) await cache.addAll([...new Set(assets)]);
       })
       .then(() => self.skipWaiting())
   );
@@ -60,9 +60,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/assets/")) {
+  if (url.origin === self.location.origin && url.pathname.startsWith("/assets/")) {
     event.respondWith(
-      caches.match(request).then(
+      // Los módulos con hash tienen contenido fijo. El import dinámico incluye
+      // Origin y la precarga no, aunque ambos sean del mismo origen.
+      caches.match(request, {ignoreVary: true}).then(
         (cached) =>
           cached ||
           fetch(request).then((res) => {

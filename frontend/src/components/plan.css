@@ -1,0 +1,19 @@
+.plan-import, .plan-room { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere; }
+.plan-import { margin:16px 0; grid-template-columns:minmax(0,1fr); }
+.plan-import canvas { display:block; width:100%; max-height:52vh; object-fit:contain; border:1px solid var(--border-subtle); border-radius:8px; background:white; }
+.plan-upload, .plan-page, .plan-agree { display:flex; gap:8px; align-items:center; }
+.plan-upload, .plan-count { color:var(--brand-primary); background:var(--brand-primary-soft); font-weight:700; padding:16px; border-radius:12px; }
+.plan-upload { position:relative; justify-content:center; border:2px dashed var(--brand-primary); }
+.plan-upload input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+.plan-upload:focus-within { outline:3px solid var(--brand-accent); }
+.plan-page { justify-content:space-between; flex-wrap:wrap; }
+.plan-room { padding:12px; background:var(--surface-subtle); border:1px solid var(--border-subtle); border-radius:12px; }
+.plan-room input, .plan-import select { min-width:0; max-width:100%; background:white; padding:8px; border:1px solid var(--border-strong); border-radius:8px; font:inherit; color:var(--brand-primary-strong); }
+.plan-import :is(select,input:not([type=checkbox]),button,summary) { min-height:48px; }
+.plan-import summary { line-height:48px; cursor:pointer; color:var(--brand-primary); }
+.plan-import small { font-size:0.94rem; line-height:1.4; }
+.plan-room label { font-weight:600; }
+.plan-warning { color:#903500; }
+.plan-import :is(input,button,select,summary) { scroll-margin-block:88px 108px; }
+.plan-agree input { flex:none; width:24px; height:24px; accent-color:var(--brand-primary); }
+.plan-import .btn:not(.btn-primary) { background:white; border:1px solid var(--border-strong); color:var(--brand-primary); }

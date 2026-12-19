@@ -109,7 +109,8 @@ label:focus-within {
 }
 
 .role-view {
-  animation: roleFadeIn 240ms var(--ease-out-expo) both;
+  /* Al terminar, liberar transform para que el menú fijo use el viewport. */
+  animation: roleFadeIn 240ms var(--ease-out-expo) backwards;
 }
 
 .task-enter {

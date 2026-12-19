@@ -9,6 +9,20 @@ Repositorio del equipo **1X100** en el **Hack 2026 CChC** (18 al 20 de diciembre
 
 La completitud compara controles evaluados con aplicables. El cumplimiento compara conformes con evaluados. Ambos se limitan al alcance de la visita. El índice histórico experimental aún requiere compromisos y cantidades recibidas para medir completitud contractual.
 
+## Desde plano PDF · Inspector en terreno
+
+1. Carga la PWA compilada con señal una vez para precargar el lector y los protocolos. Elige **Inspector en terreno → Nueva inspección → Desde plano PDF**. Usa una unidad por visita.
+2. Selecciona el PDF (máximo 20 MB y 40 páginas). PDF.js procesa las páginas en el navegador y calcula SHA-256. Revisa la vista previa y escribe la revisión que figura en la lámina.
+3. Revisa los nombres y los pasos propuestos. La capa de texto permite reconocer baño, cocina, dormitorio/estar y tablero eléctrico. Cada dormitorio o baño cuenta por separado. Si se repite una etiqueta, distingue los recintos o quita las repeticiones de otras láminas. Para una página escaneada, dibujada con curvas o sin rótulos reconocibles, selecciona la página y agrega el recinto a mano. No hay OCR ni medición de superficies.
+4. Verifica que el protocolo corresponda al recinto y a la obra. Una terraza o logia sin protocolo requiere revisión. Si no corresponde a ninguno, exclúyela del alcance y registra la inspección pendiente por separado. La completitud solo cubre el alcance confirmado. Máximo 100 recintos.
+5. Confirma e inicia la visita para guardarla localmente. Al sincronizar, `POST /api/v1/sessions` acepta el campo opcional `plan` en lugar de `room_codes`. Incluye nombre del archivo, revisión, huella, versión de protocolo, confirmación y la lista ordenada de nombres, páginas y códigos de protocolo. El servidor reconstruye los controles desde YAML. La sesión y sus informes conservan ese alcance. Una nueva revisión requiere una nueva visita.
+
+La variable `AGUILA_FRONTEND_DIST` indica dónde sirve FastAPI la compilación (predeterminado `frontend/dist`). Tras instalar PDF.js ejecuta `npm ci` y `npm run build` en `frontend`.
+
+El PDF original nunca se transmite al backend. Se conserva la referencia a su contenido, no una copia documental. La extracción usa rótulos y puede omitir abreviaturas o incluir referencias de una leyenda. Cierra el alcance solo después de contrastarlo con el original. Salir antes de confirmar descarta el borrador.
+
+Para probar, abre `data/demo/planos/Plano_demo_Aguila_A101.pdf`, identifica la unidad 405, indica revisión C y excluye la terraza sin protocolo. Se generan ocho controles para cinco recintos. Ejecuta desde `frontend` con Node 24 `node --experimental-strip-types --test *.test.mjs`.
+
 ## Recorrido y entrega
 
 La PWA React/Vite conserva capturas y operaciones en IndexedDB. Precarga protocolos con señal y mantén la pestaña de trabajo para continuar sin red. El backend FastAPI usa SQLite WAL. Cada solicitud de informe lleva un `op_id` estable. Reintentar la misma operación devuelve la versión previa (200), cambiar sus parámetros genera un conflicto (409) y una entrega intencional nueva usa otra clave (201). Clientes anteriores sin clave se deduplican por contenido.

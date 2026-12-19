@@ -59,6 +59,7 @@ from aguila.domain.models import (
     EvidenceKind,
     HumanReviewDecision,
     InspectionProtocolsConfig,
+    InspectionPlan,
     InspectionReportVersion,
     InspectionSession,
     ObservationRecord,
@@ -142,6 +143,7 @@ class CreateSessionRequest(BaseModel):
     """Solicitud para abrir una sesión congelando controles esperados."""
 
     session_id: str | None = None
+    plan: InspectionPlan | None = None
     site_id: str = DEFAULT_SITE_ID
     unit_id: str = Field(min_length=1)
     room_codes: list[str] | None = None
@@ -364,6 +366,12 @@ def create_app(
             req.inspector_id = request.state.account["actor_id"]
         proto = _require_protocols()
         selected_rooms = req.room_codes or ([req.room_code] if req.room_code else list(proto.rooms.keys()))
+        if req.plan:
+            if req.room_codes is not None or req.room_code is not None or not req.unit_id.strip():
+                raise HTTPException(422, "Indica una unidad y usa solo el alcance confirmado del plano.")
+            selected_rooms = [room.room_code for room in req.plan.rooms]
+            if len({r.label.casefold() for r in req.plan.rooms}) != len(selected_rooms):
+                raise HTTPException(422, "Distingue los recintos repetidos con nombres únicos.")
         invalid = [r for r in selected_rooms if r not in proto.rooms]
         if invalid:
             raise HTTPException(status_code=422, detail=f"Recintos inválidos: {invalid}")
@@ -376,18 +384,28 @@ def create_app(
 
         existing = storage.get_session(session_id)
         if existing is not None:
+            if (existing.plan != req.plan or existing.site_id != req.site_id
+                    or existing.unit_id != unit_upper or existing.inspector_id != req.inspector_id
+                    or existing.room_codes != selected_rooms):
+                raise HTTPException(409, "La visita ya tiene otro alcance confirmado.")
             return JSONResponse(status_code=200, content=_build_session_snapshot(session_id))
+        if req.plan and req.plan.protocol_version != proto.protocol_version:
+            raise HTTPException(409, "El protocolo cambió. Revisa el alcance antes de iniciar.")
 
         controls: list[ControlInstance] = []
-        for rcode in selected_rooms:
+        for index, rcode in enumerate(selected_rooms):
+            label = req.plan.rooms[index].label if req.plan else None
+            room_key = f"r{index}" if req.plan else rcode
             room = proto.rooms[rcode]
             for step in sorted(room.steps, key=lambda s: (s.order, s.step_code)):
-                inst_id = f"{session_id}__{rcode}__{step.step_code}"
+                inst_id = f"{session_id}__{room_key}__{step.step_code}"
                 controls.append(
                     ControlInstance(
                         instance_id=inst_id,
                         session_id=session_id,
                         room_code=rcode,
+                        room_label=label,
+                        room_index=index if req.plan else 0,
                         step_code=step.step_code,
                         step_order=step.order,
                         title=step.title,
@@ -395,7 +413,7 @@ def create_app(
                         required_evidence=list(step.required_evidence),
                         specialty=step.specialty,
                         severity=step.severity,
-                        voice_prompt=step.voice_prompt,
+                        voice_prompt=f"{label}. {step.voice_prompt}" if label else step.voice_prompt,
                         tolerance_ref=step.tolerance_ref,
                         remediation_template=step.remediation_template,
                         is_applicable=True,
@@ -409,6 +427,7 @@ def create_app(
             site_id=req.site_id,
             unit_id=unit_upper,
             room_codes=selected_rooms,
+            plan=req.plan,
             protocol_version=proto.protocol_version,
             inspector_id=req.inspector_id,
             status="IN_PROGRESS",
@@ -716,6 +735,7 @@ def create_app(
                     site_id=session.site_id,
                     unit_id=session.unit_id,
                     room_code=inst.room_code,
+                    room_label=inst.room_label,
                     step_code=inst.step_code,
                     specialty=step.specialty,
                     subcontractor_id=matched_contract.subcontractor_id if matched_contract else "",
@@ -839,6 +859,7 @@ def create_app(
                 "observation_id": o.observation_id,
                 "instance_id": o.instance_id,
                 "room_code": o.room_code,
+                "room_label": o.room_label,
                 "step_code": o.step_code,
                 "severity": o.severity,
                 "review_status": o.review_status,
@@ -864,6 +885,7 @@ def create_app(
             site_id=session.site_id,
             unit_id=session.unit_id,
             room_codes=session.room_codes,
+            plan=session.plan,
             inspector_id=session.inspector_id,
             protocol_version=session.protocol_version,
             recipient_name=assignment.manager_name if assignment else None,
@@ -874,7 +896,7 @@ def create_app(
             findings=findings,
             scope_limitation_note=(
                 f"Métricas válidas exclusivamente para la unidad {session.unit_id} "
-                f"({', '.join(session.room_codes)}); no generalizar al avance total de obra."
+                f"({', '.join(r.label for r in session.plan.rooms) if session.plan else ', '.join(session.room_codes)}); no generalizar al avance total de obra."
             ),
             delivery_status=delivery_status,
             created_at=now_iso,
