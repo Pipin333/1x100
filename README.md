@@ -36,6 +36,10 @@ La bandeja se consulta por obra. `LOCAL_ONLY` significa persistido sin entrega e
 - Configura en Supabase Auth los campos de administrador `app_metadata.site_id` y `app_metadata.aguila_role` (INSPECTOR, SITE_MANAGER o QUALITY_LEAD). El inspector registra y entrega. Calidad o el encargado revisan y gestionan asignaciones. La API verifica el usuario contra Auth en cada solicitud. Cookie segura HttpOnly. Al expirar, vuelve a iniciar sesión con el mismo usuario y sincroniza. Utiliza dispositivos de confianza, los datos locales por usuario persisten al salir.
 - Cada despliegue autenticado atiende una obra y usa una base y evidencias separadas por obra, sin datos de demo. Configura YAML propios de esa obra. Los registros de desarrollo no se migran. Supabase se usa para identidad. Los datos se guardan en el motor configurado. WebSocket queda limitado a desarrollo mientras no exista autorización por suscripción.
 
+## Agente de soluciones y planificación
+
+Tras un hallazgo, el encargado toca **Proponer soluciones** en su bandeja. El agente propone 2 o 3 soluciones con costo, horas y plazo; la persona elige una y el agente arma recursos (técnicos, infraestructura, humanos), presupuesto y programación frente al plazo contractual. Cifras = estimados de referencia con datos de ejemplo. Funciona sin modelo (modo determinista). Detalle y roadmap: [docs/AGENTE_SOLUCIONES.md](docs/AGENTE_SOLUCIONES.md).
+
 ## Roadmap Fase 2 — Drones Multi-Etapa (DGAC DAN 151)
 
 - **Obra gruesa:** vuelos periódicos autorizados para control de avance diario/semanal y estados de pago.
@@ -48,7 +52,8 @@ La bandeja se consulta por obra. `LOCAL_ONLY` significa persistido sin entrega e
 1x100/
 ├── config/
 │   ├── inspection_protocols.yaml      # Protocolos guiados por recinto (Manual CChC)
-│   └── subcontractor_contracts.yaml   # Contratos activos, cláusulas, SLA y % retención
+│   ├── subcontractor_contracts.yaml   # Contratos activos, cláusulas, SLA y % retención
+│   └── remediation_playbooks.yaml     # Soluciones, recursos y tareas de ejemplo del agente
 ├── data/
 │   ├── fixtures/seed_inspections.json # Datos sintéticos iniciales (50 inspecciones)
 │   └── evidence/                      # Fotos antes/después comprimidas (<150 KB, gitignored)
