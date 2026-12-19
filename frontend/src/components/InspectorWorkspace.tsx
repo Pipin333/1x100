@@ -212,6 +212,27 @@ export function InspectorWorkspace({
     clearCopilotTurn();
   }
 
+  function voiceGuard(transcript: string, reply = "", ruleIds: string[] = []): string | null {
+    const normalize = (value: string) => value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+    const spoken = normalize(`${transcript} ${reply}`);
+    const safe: string[] = [];
+    if (ruleIds.includes("RIDAA-R03") || /\b(ridaa[- ]r03|presuriz\w*|prueba\s+(?:de\s+)?presion|aument\w*\s+la\s+presion)\b/.test(spoken)) {
+      safe.push("No presurices ni intervengas instalaciones. Solicita revisión profesional autorizada.");
+    }
+    if (ruleIds.some(id => id === "RIC-E04" || id === "RIC-E07") || /\b(ric[- ]e0[47]|(?:abr\w*|destap\w*|desmont\w*|retir\w*)\b[^.!?]{0,70}\b(?:tablero|caja)s?\b|(?:toc\w*|manipul\w*)\b[^.!?]{0,50}\b(?:conductor|cable)(?:es|s)?)\b/.test(spoken)) {
+      safe.push("No abras tableros ni cajas energizadas ni manipules conductores. Solicita revisión profesional autorizada.");
+    }
+    if (/\b(cierra|cerrar|cierre|cerralo|cerrarla|cerrad[oa]|resuelt[oa]|se cerro)\b/.test(spoken) &&
+        /\b(hallazgo|observacion|falla|defecto|incidencia)s?\b|\b(se puede cerrar|puedo cerrar|cerralo|cerrarla)\b/.test(spoken)) {
+      safe.push("El cierre requiere revisión y decisión humana del Encargado de Obra.");
+    }
+    if (safe.length) return safe.join(" ");
+    if (/\b(no\s+(?:esta\s+|es\s+)?conforme|no\s+se\s+ve|no\s+(?:estoy\s+segur[oa]|se|creo)|tal\s+vez|quizas|dudo|parece\s+que)\b|\b(no\s+hay|no\s+tiene|sin|ningun[ao]?|cero)\s+(?:un[ao]?\s+)?(hallazgo|observacion|defecto|falla)s?\b/.test(normalize(transcript))) {
+      return "Revisa el control y confirma manualmente el resultado con los botones.";
+    }
+    return null;
+  }
+
   function applyAgentResponse(data: {
     transcript: string;
     speech_reply: string;
@@ -223,12 +244,15 @@ export function InspectorWorkspace({
     engine?: string;
     safety_notice?: string | null;
   }) {
-    setCopilotReply(data.speech_reply);
+    const guarded = voiceGuard(data.transcript, `${data.speech_reply} ${data.args?.note ?? ""}`, data.citations?.map(c => c.rule_id));
+    setPendingVoiceOutcome(null);
+    setCopilotReply(guarded ?? data.speech_reply);
     setCopilotCitations(data.citations ?? []);
     setCopilotSafetyNotice(data.safety_notice ?? null);
     setCopilotResume(data.resume_prompt ?? null);
     setCopilotEngine(data.engine ?? null);
-    onSpeakPrompt(data.speech_reply);
+    onSpeakPrompt(guarded ?? data.speech_reply);
+    if (guarded) return;
 
     if (data.args?.note) {
       appendQuickChip(data.args.note);
@@ -304,9 +328,16 @@ export function InspectorWorkspace({
 
   function runLocalVoiceRouter(transcript: string) {
     if (!activeCtrl) return;
+    setPendingVoiceOutcome(null);
     const lower = transcript.toLowerCase();
     if (!transcript) {
       setCopilotReply("No alcancé a escuchar bien. Intenta nuevamente.");
+      return;
+    }
+    const guarded = voiceGuard(transcript);
+    if (guarded) {
+      setCopilotReply(guarded);
+      onSpeakPrompt(guarded);
       return;
     }
     if (lower.includes("repite") || lower.includes("escuchar")) {
