@@ -26,18 +26,22 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from aguila.backend.access import install_access
 
 from aguila.backend.agent import ConversationalAgentService
+from aguila.backend.dashboard import build_manager_dashboard
 from aguila.backend.notifier import (
     NotificationChannel,
+    NotificationResult,
     OutboxDispatcher,
     SimulatedTelegramChannel,
+    TelegramHttpChannel,
 )
 from aguila.backend.normativa import build_normativa_router
+from aguila.backend.report_renderer import RenderedReportBundle, build_report_bundle
 from aguila.backend.reporting import ReceptionReportBuilder
 from aguila.backend.storage import AguilaV2Storage
 from aguila.domain.acoustic import analyze_ceramic_tap_wav
@@ -98,6 +102,10 @@ class AppSettings:
     site_id: str = DEFAULT_SITE_ID
     db_engine: str = "sqlite"
     database_url: str = field(default="", repr=False)
+    telegram_dry_run: bool = True
+    telegram_bot_token: str = field(default="", repr=False)
+    telegram_chat_id: str = ""
+    public_url: str = ""
 
     @classmethod
     def from_env(cls) -> "AppSettings":
@@ -119,6 +127,10 @@ class AppSettings:
             offline_mode=os.getenv("AGUILA_OFFLINE_MODE", "true").lower() == "true",
             development=os.getenv("AGUILA_ENV") == "development",
             site_id=os.getenv("AGUILA_SITE_ID", DEFAULT_SITE_ID),
+            telegram_dry_run=os.getenv("TELEGRAM_DRY_RUN", "true").lower() == "true",
+            telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
+            telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),
+            public_url=os.getenv("AGUILA_PUBLIC_URL", "").strip().rstrip("/"),
         )
 
 
@@ -209,9 +221,23 @@ def create_app(
     if cfg.development and cfg.seed_on_startup:
         storage.seed_from_fixture(cfg.seed_fixture_path)
 
-    channel: NotificationChannel = notification_channel or SimulatedTelegramChannel(
-        mode="offline" if cfg.offline_mode else "ok"
-    )
+    if notification_channel is not None:
+        channel: NotificationChannel = notification_channel
+    elif (
+        not cfg.offline_mode
+        and not cfg.telegram_dry_run
+        and cfg.telegram_bot_token
+        and cfg.telegram_chat_id
+    ):
+        channel = TelegramHttpChannel(
+            bot_token=cfg.telegram_bot_token,
+            chat_id=cfg.telegram_chat_id,
+            dry_run=cfg.telegram_dry_run,
+            offline_mode=cfg.offline_mode,
+            public_url=cfg.public_url,
+        )
+    else:
+        channel = SimulatedTelegramChannel(mode="offline" if cfg.offline_mode else "ok")
     dispatcher = OutboxDispatcher(
         storage=storage,
         channel=channel,
@@ -276,11 +302,105 @@ def create_app(
             "reports": [r.model_dump() for r in reports],
         }
 
+    def _telegram_status_summary() -> dict[str, Any]:
+        live_enabled = (
+            isinstance(channel, TelegramHttpChannel) and channel.is_enabled()
+        )
+        return {
+            "enabled": live_enabled,
+            "dry_run": cfg.telegram_dry_run,
+            "offline_mode": cfg.offline_mode,
+            "has_credentials": bool(cfg.telegram_bot_token and cfg.telegram_chat_id),
+            "mode_label": (
+                "Telegram conectado"
+                if live_enabled
+                else ("Modo offline local" if cfg.offline_mode else "Simulación local (dry-run)")
+            ),
+        }
+
+    def _build_report_bundle_for(report: InspectionReportVersion) -> RenderedReportBundle:
+        controls = storage.list_control_instances(report.session_id)
+        observations = storage.list_observations(session_id=report.session_id, include_seed=False)
+        assignment = storage.get_site_assignment(report.site_id)
+        site_name = (
+            assignment.site_name
+            if assignment
+            else (protocols.project_name if protocols else report.site_id)
+        )
+        unit_summaries = storage.list_unit_summaries(unit_filter=report.unit_id)
+        has_open_crit = any(
+            o.severity == "CRITICAL" and o.status != "VERIFIED_CLOSED"
+            for o in observations
+        )
+        handover = (
+            unit_summaries[0].handover_status
+            if unit_summaries and not has_open_crit
+            else ("BLOCKED_FOR_HANDOVER" if has_open_crit else "READY_FOR_HANDOVER")
+        )
+        return build_report_bundle(
+            report=report,
+            site_name=site_name,
+            protocols=protocols,
+            contracts=contracts,
+            controls=controls,
+            observations=observations,
+            handover_status=handover,
+            vault=vault,
+        )
+
+    async def _dispatch_report_via_channel(
+        report: InspectionReportVersion,
+        *,
+        force_send: bool = False,
+    ) -> tuple[InspectionReportVersion, NotificationResult | None]:
+        if isinstance(channel, SimulatedTelegramChannel):
+            if not force_send:
+                return report, None
+            bundle = _build_report_bundle_for(report)
+            res = channel.send_report(bundle)
+            return report, NotificationResult(
+                outcome="OFFLINE_LOCAL",
+                error="Telegram real deshabilitado (modo simulación / dry-run).",
+                latency_ms=res.latency_ms,
+            )
+
+        if isinstance(channel, TelegramHttpChannel) and not channel.is_enabled():
+            if not force_send:
+                return report, None
+            return report, NotificationResult(
+                outcome="OFFLINE_LOCAL",
+                error="Telegram real deshabilitado (revisa TELEGRAM_DRY_RUN, AGUILA_OFFLINE_MODE y credenciales).",
+            )
+
+        if not hasattr(channel, "send_report"):
+            return report, None
+        if not force_send and (cfg.offline_mode or report.recipient_warning is not None):
+            return report, None
+
+        bundle = _build_report_bundle_for(report)
+        res = await asyncio.to_thread(channel.send_report, bundle)  # type: ignore[attr-defined]
+        new_status: DeliveryStatus = report.delivery_status
+        if res.outcome == "PROVIDER_ACCEPTED":
+            new_status = "ALERT_SENT"
+        elif res.outcome == "TIMEOUT_UNCERTAIN":
+            new_status = "DELIVERY_UNCERTAIN"
+        elif res.outcome == "FAILED":
+            new_status = "DELIVERY_FAILED"
+        elif res.outcome == "OFFLINE_LOCAL":
+            new_status = "LOCAL_ONLY" if report.recipient_warning is None else "PENDING_RECIPIENT"
+
+        if new_status != report.delivery_status:
+            updated = storage.update_report_delivery(report.report_id, new_status)
+            if updated is not None:
+                report = updated
+        return report, res
+
     # --- Salud, protocolos y contratos ---
 
     @app.get("/api/v1/health")
     async def health() -> dict[str, Any]:
         ok = proto_res.is_valid and contracts_res.is_valid
+        tg_state = _telegram_status_summary()
         return {
             "status": "ok" if ok else "degraded",
             "version": "2.1.0",
@@ -290,7 +410,12 @@ def create_app(
                 protocols.globals.notified_channel_default if protocols else None
             ),
             "config_errors": proto_res.errors + contracts_res.errors,
-            "external_network": "OFFLINE" if dispatcher.offline_mode else "ONLINE_SIMULATED",
+            "external_network": (
+                "ONLINE_TELEGRAM"
+                if tg_state["enabled"]
+                else ("OFFLINE" if dispatcher.offline_mode else "ONLINE_SIMULATED")
+            ),
+            "telegram_status": tg_state,
             "vlm_mode": "OFFLINE_DETERMINISTIC",
             "outbox_depth": storage.outbox_depth(),
         }
@@ -922,8 +1047,68 @@ def create_app(
             raise HTTPException(409, str(exc)) from exc
         if not created:
             return JSONResponse(status_code=200, content=report.model_dump())
+        if assignment is not None:
+            report, _ = await _dispatch_report_via_channel(report, force_send=False)
         await hub.broadcast({"type": "report.created", "report": report.model_dump()})
         return JSONResponse(status_code=201, content=report.model_dump())
+
+    @app.post("/api/v1/reports/{report_id}/send-telegram")
+    async def send_report_telegram(report_id: str) -> dict[str, Any]:
+        """Envía o reenvía un informe versionado al bot de Telegram configurado."""
+        report = storage.get_report(report_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail="Informe no encontrado.")
+        if not cfg.development and report.site_id != cfg.site_id:
+            raise HTTPException(status_code=403, detail="Obra no autorizada.")
+        updated_report, res = await _dispatch_report_via_channel(report, force_send=True)
+        await hub.broadcast({"type": "report.updated", "report": updated_report.model_dump()})
+        return {
+            "report_id": updated_report.report_id,
+            "delivery_status": updated_report.delivery_status,
+            "outcome": res.outcome if res else "OFFLINE_LOCAL",
+            "provider_message_id": res.provider_message_id if res else None,
+            "error": res.error if res else None,
+            "latency_ms": round(res.latency_ms, 1) if res else 0.0,
+            "sent_parts": list(res.sent_parts) if res else [],
+            "report": updated_report.model_dump(),
+        }
+
+    @app.get("/api/v1/reports/{report_id}/export")
+    async def export_report_html(
+        report_id: str,
+        download: bool = Query(default=False),
+    ) -> HTMLResponse:
+        """Devuelve el informe ejecutivo autocontenido en HTML (imprimible a PDF)."""
+        report = storage.get_report(report_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail="Informe no encontrado.")
+        if not cfg.development and report.site_id != cfg.site_id:
+            raise HTTPException(status_code=403, detail="Obra no autorizada.")
+        bundle = _build_report_bundle_for(report)
+        disp = "attachment" if download else "inline"
+        return HTMLResponse(
+            content=bundle.html_bytes.decode("utf-8"),
+            headers={"Content-Disposition": f'{disp}; filename="{bundle.html_filename}"'},
+        )
+
+    @app.get("/api/v1/manager/dashboard")
+    async def manager_dashboard(
+        site_id: str | None = Query(default=None),
+        include_seed: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        """Tablero ejecutivo consolidado para el Jefe de Obra / Encargado de Calidad."""
+        if not cfg.development:
+            if site_id is not None and site_id != cfg.site_id:
+                raise HTTPException(403, "Obra no autorizada.")
+            site_id = cfg.site_id
+        return build_manager_dashboard(
+            storage=storage,
+            protocols=protocols,
+            contracts=contracts,
+            site_id=site_id,
+            include_seed=include_seed,
+            telegram_status=_telegram_status_summary(),
+        )
 
     @app.get("/api/v1/manager/inbox")
     async def manager_inbox(site_id: str | None = Query(default=None)) -> dict[str, Any]:

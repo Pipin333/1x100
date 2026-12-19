@@ -25,6 +25,7 @@ import { processAndCheckPhoto, type ClientPhotoCheck } from "./lib/photoCheck";
 import { speakSpanish, stopSpeaking } from "./lib/voice";
 import type {
   ControlInstance,
+  ManagerDashboardData,
   Observation,
   ProtocolsPayload,
   QueuedOperation,
@@ -103,6 +104,8 @@ export default function App({
   const [inboxReports, setInboxReports] = useState<ReportVersion[]>([]);
   const [inboxPendingObs, setInboxPendingObs] = useState<Observation[]>([]);
   const [scorecards, setScorecards] = useState<Array<Record<string, unknown>>>([]);
+  const [dashboard, setDashboard] = useState<ManagerDashboardData | null>(null);
+  const [includeSeed, setIncludeSeed] = useState<boolean>(false);
   const [reviewNote, setReviewNote] = useState<Record<string, string>>({});
 
   const pendingOpsCount = useMemo(
@@ -130,6 +133,7 @@ export default function App({
     if (nextRole === "manager" && navigator.onLine) {
       loadInbox();
       loadScorecards();
+      loadDashboard(includeSeed);
     }
   }
 
@@ -295,6 +299,7 @@ export default function App({
           text: `Sincronización lista: ${synced} registro(s) enviado(s).`,
         });
         loadInbox();
+        loadDashboard(includeSeed);
       }
     } catch (error) {
       setBanner({kind:"danger", text:`No se pudo leer o actualizar la cola local: ${(error as Error).message}`});
@@ -348,6 +353,21 @@ export default function App({
     }
   }
 
+  async function loadDashboard(seedFlag = includeSeed) {
+    if (!identity.development && role !== "manager") return;
+    if (!navigator.onLine) return;
+    try {
+      const r = await fetch(
+        `/api/v1/manager/dashboard?site_id=${encodeURIComponent(DEFAULT_SITE_ID)}&include_seed=${seedFlag ? "true" : "false"}`
+      );
+      if (!r.ok) return;
+      const d = (await r.json()) as ManagerDashboardData;
+      setDashboard(d);
+    } catch {
+      // Silencioso si no hay servidor accesible.
+    }
+  }
+
   useEffect(() => {
     mountedRef.current = true;
     refreshLocal().then(() => {
@@ -355,6 +375,7 @@ export default function App({
         prepareOffline();
         loadInbox();
         loadScorecards();
+        loadDashboard(includeSeed);
         void syncOutbox();
       }
     }).catch(error => setBanner({kind:"danger", text:`No se pudo abrir el almacenamiento local: ${error.message}`}));
@@ -790,6 +811,7 @@ export default function App({
         text: "Foto posterior guardada. Falta tu validación humana para cerrar el hallazgo.",
       });
       loadInbox();
+      loadDashboard(includeSeed);
     } catch {
       setBanner({
         kind: "danger",
@@ -866,6 +888,7 @@ export default function App({
             : "Hallazgo reabierto para nueva corrección en terreno.",
       });
       loadInbox();
+      loadDashboard(includeSeed);
       return true;
     } catch {
       setBanner({
@@ -873,6 +896,38 @@ export default function App({
         text: "No se pudo registrar la decisión. Revisa tu conexión e intenta de nuevo.",
       });
       return false;
+    }
+  }
+
+  async function handleSendReportTelegram(reportId: string): Promise<void> {
+    if (!navigator.onLine) {
+      setBanner({ kind: "warn", text: "Sin conexión para enviar el informe a Telegram." });
+      return;
+    }
+    try {
+      const r = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/send-telegram`, {
+        method: "POST",
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const res = await r.json();
+      if (res.outcome === "PROVIDER_ACCEPTED") {
+        setBanner({
+          kind: "ok",
+          text: `Informe enviado a Telegram (tarjeta, resumen e informe adjunto).`,
+        });
+      } else {
+        setBanner({
+          kind: "warn",
+          text: res.error || "Telegram no está habilitado (modo local / dry-run).",
+        });
+      }
+      loadInbox();
+      loadDashboard(includeSeed);
+    } catch {
+      setBanner({
+        kind: "danger",
+        text: "No se pudo contactar el backend para enviar a Telegram.",
+      });
     }
   }
 
@@ -998,6 +1053,12 @@ export default function App({
             online={online}
             protocols={protocols}
             assignment={assignment}
+            dashboard={dashboard}
+            includeSeed={includeSeed}
+            onToggleIncludeSeed={(next) => {
+              setIncludeSeed(next);
+              void loadDashboard(next);
+            }}
             inboxReports={inboxReports}
             inboxPendingObs={inboxPendingObs}
             scorecards={scorecards}
@@ -1005,8 +1066,15 @@ export default function App({
             onReviewNoteChange={(obsId, note) =>
               setReviewNote((prev) => ({ ...prev, [obsId]: note }))
             }
-            onRefreshInbox={loadInbox}
-            onRefreshScorecards={loadScorecards}
+            onRefreshInbox={() => {
+              void loadInbox();
+              void loadDashboard(includeSeed);
+            }}
+            onRefreshScorecards={() => {
+              void loadScorecards();
+              void loadDashboard(includeSeed);
+            }}
+            onSendReportTelegram={handleSendReportTelegram}
             onAttachClosurePhoto={handleAttachClosurePhoto}
             onHumanReview={handleHumanReview}
           />
