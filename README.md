@@ -12,6 +12,8 @@ Repositorio del equipo **1X100** en el **Hack 2026 CChC** (18 al 20 de diciembre
 1. **Capa 1 — Celular del inspector (100% offline, gama media-baja):** guía por voz nativa (`Web Speech API`), control de nitidez e iluminación on-device (Laplaciano 2D), análisis acústico FFT de golpe en cerámica (3 s) y cola offline.
 2. **Capa 2 — Backend + VLM Serverless asincrónico:** sincronización de fotos comprimidas (`< 150 KB`), verificación semántica VLM (actualmente en modo `VLM_DRY_RUN=true` determinista), cruce contractual, outbox con TTL anti-ráfagas, bloqueo de unidad para Estado de Pago y Acta de Recepción.
 
+**Stack del MVP (React + Vite + Tailwind, FastAPI, Supabase, agente y Whisper provisional):** ver [`docs/ARQUITECTURA_STACK.md`](docs/ARQUITECTURA_STACK.md), con las decisiones abiertas marcadas.
+
 ## Roadmap Fase 2 — Drones Multi-Etapa (DGAC DAN 151)
 
 - **Obra gruesa:** vuelos periódicos autorizados para control de avance diario/semanal y estados de pago.
@@ -32,7 +34,8 @@ Repositorio del equipo **1X100** en el **Hack 2026 CChC** (18 al 20 de diciembre
 │   ├── domain/                        # Modelos, cargadores YAML, FFT acústico, evidencia, VLM, scoring
 │   └── backend/                       # FastAPI, SQLite WAL, outbox con TTL y reportes
 ├── docs/
-│   └── DOCUMENTO_CERO_AGUILA_V2.md    # Doc 0 + Ficha de Producto + textos Hack 2026
+│   ├── DOCUMENTO_CERO_AGUILA_V2.md    # Doc 0 + Ficha de Producto + textos Hack 2026
+│   └── ARQUITECTURA_STACK.md          # Stack del MVP y decisiones abiertas
 ├── tests/                             # Suite pytest
 └── scripts/run_local.ps1              # Arranque local en Windows
 ```
