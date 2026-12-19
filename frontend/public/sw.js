@@ -1,11 +1,19 @@
-const CACHE_NAME = "aguila-shell-v2";
+const CACHE_NAME = "aguila-shell-v6";
 const SHELL_URLS = ["/", "/index.html", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_URLS))
+      .then(async (cache) => {
+        await cache.addAll(SHELL_URLS);
+        // El primer documento aún no está controlado por este worker.
+        const page = await cache.match("/index.html");
+        const html = await page.text();
+        const assets = Array.from(html.matchAll(/(?:href|src)=["'](\/assets\/[^"']+)["']/g),
+          match => match[1]);
+        if (assets.length) await cache.addAll([...new Set(assets)]);
+      })
       .then(() => self.skipWaiting())
   );
 });
@@ -15,7 +23,7 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        Promise.all(keys.filter((k) => k.startsWith("aguila-shell-") && k !== CACHE_NAME).map((k) => caches.delete(k)))
       )
       .then(() => self.clients.claim())
   );
@@ -52,9 +60,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/assets/")) {
+  if (url.origin === self.location.origin && url.pathname.startsWith("/assets/")) {
     event.respondWith(
-      caches.match(request).then(
+      // Los módulos con hash tienen contenido fijo. El import dinámico incluye
+      // Origin y la precarga no, aunque ambos sean del mismo origen.
+      caches.match(request, {ignoreVary: true}).then(
         (cached) =>
           cached ||
           fetch(request).then((res) => {

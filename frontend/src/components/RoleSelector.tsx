@@ -139,10 +139,10 @@ export function AppHeader({
             type="button"
             className="btn-switch-role"
             onClick={onChangeRole}
-            aria-label="Cambiar rol activo"
+            aria-label="Salir de la vista actual"
           >
             <ArrowLeftRight size={14} />
-            Cambiar rol
+            Salir
           </button>
         </div>
 

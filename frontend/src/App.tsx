@@ -3,8 +3,11 @@ import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { InspectorWorkspace } from "./components/InspectorWorkspace";
 import { ManagerWorkspace } from "./components/ManagerWorkspace";
 import { AppHeader, RoleGate, type AppRole } from "./components/RoleSelector";
+import { planInstanceId, type InspectionPlan } from "./lib/planRooms";
+import { compare } from "./lib/tapSpectrum";
 import { recordTap3Seconds, type TapCaptureResult } from "./lib/audioTap";
 import {
+  selectOfflineStore,
   enqueueOp,
   listOps,
   loadLocalSessions,
@@ -26,7 +29,7 @@ import type {
   SiteAssignment,
 } from "./types";
 
-const DEFAULT_SITE_ID = "OBRA-LOS-CASTANOS";
+import type { Identity } from "./AccessGate";
 const ROLE_STORAGE_KEY = "aguila_role_v1";
 
 function readSavedRole(): AppRole | null {
@@ -43,8 +46,12 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
-export default function App() {
-  const [role, setRole] = useState<AppRole | null>(readSavedRole);
+export default function App({identity, onLogout}: {identity: Identity; onLogout: () => void}) {
+  const DEFAULT_SITE_ID = identity.site_id;
+  const [role, setRole] = useState<AppRole | null>(() => identity.development
+    ? readSavedRole()
+    : identity.role === "INSPECTOR" ? "inspector" : "manager");
+  selectOfflineStore(identity.development ? "" : [identity.site_id,identity.actor_id,role].join(":"));
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [protocols, setProtocols] = useState<ProtocolsPayload | null>(null);
   const [assignment, setAssignment] = useState<SiteAssignment | null>(null);
@@ -58,7 +65,7 @@ export default function App() {
 
   // Formulario nueva sesión (Inspector)
   const [unitId, setUnitId] = useState("DEPTO-402");
-  const [inspectorId, setInspectorId] = useState("Felipe Riquelme");
+  const [inspectorId, setInspectorId] = useState(identity.actor_id ?? "Felipe Riquelme");
   const [selectedRooms, setSelectedRooms] = useState<string[]>(["BANO_PRINCIPAL"]);
 
   // Captura paso activo (Inspector)
@@ -173,10 +180,10 @@ export default function App() {
     try {
       const queue = await listOps();
       let synced = 0;
+      const blocked = new Set<string>();
       for (const op of queue) {
-        if (op.sync_state === "CONFIRMED" || op.sync_state === "CONFLICT") {
-          continue;
-        }
+        if (op.sync_state === "CONFLICT") blocked.add(op.session_id);
+        if (op.sync_state === "CONFIRMED" || blocked.has(op.session_id)) continue;
         await updateOpState(op.op_id, "SYNCING");
         try {
           if (op.kind === "CREATE_SESSION") {
@@ -205,6 +212,7 @@ export default function App() {
               { method: "POST", body: fd }
             );
             if (r.status === 409) {
+              blocked.add(op.session_id);
               await updateOpState(
                 op.op_id,
                 "CONFLICT",
@@ -225,8 +233,13 @@ export default function App() {
             const r = await fetch(`/api/v1/sessions/${op.session_id}/reports`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(op.payload),
+              body: JSON.stringify({...op.payload, op_id: op.op_id}),
             });
+            if (r.status === 409) {
+              blocked.add(op.session_id);
+              await updateOpState(op.op_id, "CONFLICT", "Informe en conflicto.");
+              continue;
+            }
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
             if (resSnap.ok) {
@@ -238,6 +251,7 @@ export default function App() {
             synced++;
           }
         } catch (err) {
+          blocked.add(op.session_id);
           await updateOpState(
             op.op_id,
             "RECOVERABLE_ERROR",
@@ -246,7 +260,9 @@ export default function App() {
         }
       }
       setOps(await listOps());
-      if (synced > 0) {
+      if (blocked.size) {
+        setBanner({kind:"warn", text:"Hay registros sin sincronizar. Verifica la sesión y reintenta."});
+      } else if (synced > 0) {
         setBanner({
           kind: "ok",
           text: `Sincronización lista: ${synced} registro(s) enviado(s).`,
@@ -259,9 +275,10 @@ export default function App() {
   }
 
   async function loadInbox() {
+    if (!identity.development && role !== "manager") return;
     if (!navigator.onLine) return;
     try {
-      const r = await fetch("/api/v1/manager/inbox");
+      const r = await fetch(`/api/v1/manager/inbox?site_id=${encodeURIComponent(DEFAULT_SITE_ID)}`);
       if (!r.ok) return;
       const d = await r.json();
       setInboxReports(d.reports ?? []);
@@ -305,7 +322,7 @@ export default function App() {
     };
   }, []);
 
-  async function startSession() {
+  async function startSession(plan?: InspectionPlan) {
     if (!protocols) {
       setBanner({
         kind: "danger",
@@ -316,12 +333,15 @@ export default function App() {
     const sid = makeId("ses");
     const nowIso = new Date().toISOString();
     const controls: ControlInstance[] = [];
-    for (const rcode of selectedRooms) {
+    const codes = plan ? plan.rooms.map(r => r.room_code) : selectedRooms;
+    for (const [index, rcode] of codes.entries()) {
+      const label = plan?.rooms[index].label;
       const room = protocols.rooms[rcode];
       if (!room) continue;
       for (const s of [...room.steps].sort((a, b) => a.order - b.order)) {
         controls.push({
-          instance_id: `${sid}__${rcode}__${s.step_code}`,
+          room_label: label,
+          instance_id: plan ? planInstanceId(sid, index, s.step_code) : `${sid}__${rcode}__${s.step_code}`,
           session_id: sid,
           room_code: rcode,
           step_code: s.step_code,
@@ -331,7 +351,7 @@ export default function App() {
           required_evidence: s.required_evidence,
           specialty: s.specialty,
           severity: s.severity,
-          voice_prompt: s.voice_prompt,
+          voice_prompt: label ? label + ". " + s.voice_prompt : s.voice_prompt,
           tolerance_ref: s.tolerance_ref,
           remediation_template: s.remediation_template,
           is_applicable: true,
@@ -348,7 +368,8 @@ export default function App() {
         session_id: sid,
         site_id: DEFAULT_SITE_ID,
         unit_id: unitId.trim().toUpperCase(),
-        room_codes: selectedRooms,
+        room_codes: codes,
+        plan,
         protocol_version: protocols.protocol_version,
         inspector_id: inspectorId.trim() || "inspector_terreno",
         status: "IN_PROGRESS",
@@ -383,7 +404,7 @@ export default function App() {
         session_id: sid,
         site_id: DEFAULT_SITE_ID,
         unit_id: snap.session.unit_id,
-        room_codes: selectedRooms,
+        ...(plan ? {plan} : {room_codes: codes}),
         inspector_id: snap.session.inspector_id,
       },
       captured_at_local: nowIso,
@@ -477,7 +498,7 @@ export default function App() {
   async function submitControlAction(
     outcome: "CONFORMANT" | "OBSERVED" | "INCOMPLETE" | "DEFERRED" | "NOT_APPLICABLE"
   ) {
-    if (!session || !activeCtrl) return;
+    if (recording || !session || !activeCtrl) return;
     const ctrl = activeCtrl;
     const provided = new Set(ctrl.provided_evidence);
     if (tapCapture) provided.add("AUDIO_TAP");
@@ -552,6 +573,10 @@ export default function App() {
         actor_id: session.session.inspector_id,
         captured_at_local: nowIso,
         physical_confirmed: physicalConfirmed,
+        ...(tapCapture ? {
+          local_comparison: tapCapture.comparison ?? "NO_REFERENCE",
+          reference_id: tapCapture.referenceId ?? "",
+        } : {}),
       },
       audio_blob: tapCapture?.wavBlob,
       photo_blob: photoCheck?.isAcceptable ? photoCheck.blob : undefined,
@@ -592,17 +617,51 @@ export default function App() {
     if (navigator.onLine) syncOutbox();
   }
 
-  async function handleTapRecord() {
+  type Calibration = {key: string; id: string; profile: number[]; rate: number};
+  const referenceKey = JSON.stringify(["tap-v1", identity.site_id, inspectorId, activeCtrl?.instance_id]);
+  const [reference, setReference] = useState<Calibration | null>(null);
+  const currentKey = useRef(referenceKey);
+  useEffect(() => {
+    currentKey.current = referenceKey;
+    setTapCapture(null);
+    try {
+      const saved = localStorage.getItem(referenceKey);
+      setReference(saved ? JSON.parse(saved) : null);
+    } catch {
+      setReference(null);
+      setBanner({kind:"warn", text:"Referencia local no disponible. Vuelve a calibrar."});
+    }
+  }, [referenceKey]);
+
+  async function handleTapRecord(calibrate: boolean) {
+    if (recording || !activeCtrl) return;
+    if (calibrate && !window.confirm("¿La correcta instalación de esta pieza ya fue verificada? Usa el mismo material y soporte que vas a inspeccionar.")) return;
+    stopSpeaking();
     setRecording(true);
+    setTapCapture(null);
     try {
       const res = await recordTap3Seconds();
-      setTapCapture(res);
-      setBanner({ kind: res.clipping ? "warn" : "ok", text: res.message });
-    } catch {
-      setBanner({
-        kind: "danger",
-        text: "No se pudo usar el micrófono. Revisa los permisos o registra tu observación manualmente.",
-      });
+      if (currentKey.current !== referenceKey) return;
+      if (calibrate) {
+        const item = {key: referenceKey, id: makeId("ref"), profile: res.profile, rate: res.rate};
+        localStorage.setItem(referenceKey, JSON.stringify(item));
+        setReference(item);
+        setBanner({kind:"ok", text:"Referencia guardada. Ahora graba la baldosa a inspeccionar."});
+        return;
+      }
+      const baseline = reference?.key === referenceKey && reference.rate === res.rate ? reference : null;
+      const comparison = baseline ? compare(baseline.profile, res.profile) : "NO_REFERENCE";
+      const message = {
+        SIMILAR: "Sonido similar a la referencia. Confirma el resultado de la inspección.",
+        DIFFERENT: "Sonido distinto. Repite la medición y revisa la pieza antes de informar.",
+        NO_REFERENCE: "Audio capturado sin comparación. Calibra y vuelve a grabar para comparar."
+      }[comparison];
+      setTapCapture({...res, comparison, referenceId: baseline?.id, message});
+      setBanner({kind:comparison === "SIMILAR" ? "info" : "warn", text:message});
+    } catch (error) {
+      setBanner({kind:"warn", text: error instanceof DOMException
+        ? "Revisa el permiso del micrófono y el almacenamiento local."
+        : error instanceof Error ? error.message : "Captura interrumpida. Reintenta."});
     } finally {
       setRecording(false);
     }
@@ -753,6 +812,7 @@ export default function App() {
   }
 
   function handleSelectControl(instanceId: string) {
+    if (recording) return;
     resetCaptureDraft();
     setSelectedInstanceId(instanceId);
     const picked = session?.controls.find((c) => c.instance_id === instanceId);
@@ -783,7 +843,7 @@ export default function App() {
         role={role}
         online={online}
         pendingOpsCount={pendingOpsCount}
-        onChangeRole={handleClearRole}
+        onChangeRole={identity.development ? handleClearRole : onLogout}
         onSyncQueue={syncOutbox}
       />
 
@@ -820,7 +880,7 @@ export default function App() {
             photoCheck={photoCheck}
             recording={recording}
             onUnitIdChange={setUnitId}
-            onInspectorIdChange={setInspectorId}
+            onInspectorIdChange={identity.development ? setInspectorId : () => {}}
             onToggleRoom={(code) =>
               setSelectedRooms((prev) =>
                 prev.includes(code)
@@ -838,6 +898,7 @@ export default function App() {
             onPrepareOffline={prepareOffline}
             onSyncOutbox={syncOutbox}
             onSpeakPrompt={speakSpanish}
+            referenceReady={reference?.key === referenceKey && !!reference}
             onRecordTap={handleTapRecord}
             onPhotoPick={handlePhotoPick}
             onPhysicalConfirmChange={setPhysicalConfirmed}

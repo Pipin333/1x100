@@ -68,6 +68,7 @@ def _cliente(url: str | None) -> Iterator[Any]:
 
     with tempfile.TemporaryDirectory() as tmp:
         settings = AppSettings(
+            development=True,
             db_path=Path(tmp) / "demo.db",
             evidence_dir=Path(tmp) / "evidence",
             protocols_path=REPO_ROOT / "config" / "inspection_protocols.yaml",

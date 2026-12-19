@@ -1,3 +1,5 @@
+import { PlanImport } from "./PlanImport";
+import type { InspectionPlan } from "../lib/planRooms";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -69,13 +71,14 @@ interface InspectorWorkspaceProps {
   onUnitIdChange: (v: string) => void;
   onInspectorIdChange: (v: string) => void;
   onToggleRoom: (roomCode: string) => void;
-  onStartSession: () => void;
+  onStartSession: (plan?: InspectionPlan) => Promise<void>;
   onClearSession: () => void;
   onTogglePause: () => void;
   onPrepareOffline: () => void;
   onSyncOutbox: () => void;
   onSpeakPrompt: (text: string) => void;
-  onRecordTap: () => void;
+  onRecordTap: (reference: boolean) => void;
+  referenceReady: boolean;
   onPhotoPick: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onPhysicalConfirmChange: (checked: boolean) => void;
   onInspectorTextChange: (v: string) => void;
@@ -118,6 +121,7 @@ export function InspectorWorkspace({
   onSyncOutbox,
   onSpeakPrompt,
   onRecordTap,
+  referenceReady,
   onPhotoPick,
   onPhysicalConfirmChange,
   onInspectorTextChange,
@@ -129,6 +133,7 @@ export function InspectorWorkspace({
   const [subTab, setSubTab] = useState<InspectorSubTab>("recorrido");
   const [showNoteInput, setShowNoteInput] = useState(false);
   const [secondaryAction, setSecondaryAction] = useState<"DEFERRED" | "NOT_APPLICABLE" | null>(null);
+  const [fromPlan, setFromPlan] = useState(false);
   const [showOfflineTools, setShowOfflineTools] = useState(false);
 
   const progressPct = session
@@ -231,6 +236,15 @@ export function InspectorWorkspace({
                 />
               </div>
 
+              <div className="room-grid" aria-label="Origen de la inspección" role="group">
+                <button type="button" className={fromPlan ? "room-tile" : "room-tile active"}
+                  aria-pressed={!fromPlan} onClick={() => setFromPlan(false)}>Selección manual</button>
+                <button type="button" className={fromPlan ? "room-tile active" : "room-tile"}
+                  aria-pressed={fromPlan} disabled={!protocols} onClick={() => setFromPlan(true)}>Desde plano PDF</button>
+              </div>
+              {fromPlan && protocols ? (
+                <PlanImport protocols={protocols} unit={unitId} start={onStartSession}/>
+              ) : <>
               <div className="field">
                 <label>Recintos incluidos</label>
                 <div className="room-grid">
@@ -274,12 +288,13 @@ export function InspectorWorkspace({
                 type="button"
                 className="btn btn-primary btn-block"
                 style={{ minHeight: 54 }}
-                onClick={onStartSession}
+                onClick={() => onStartSession()}
                 disabled={selectedRooms.length === 0 || !protocols}
               >
                 <Play size={18} />
                 Iniciar recorrido guiado
               </button>
+              </>}
             </section>
           ) : (
             <>
@@ -287,6 +302,7 @@ export function InspectorWorkspace({
                 <div className="session-bar-top">
                   <div>
                     <span className="session-unit">{session.session.unit_id}</span>
+                    {session.session.plan && <small> · Plano {session.session.plan.filename} · Rev. {session.session.plan.revision}</small>}
                     <span className="session-step-label">
                       {" "}
                       · Paso {currentStepNumber} de {session.metrics.applicable_a}
@@ -356,7 +372,7 @@ export function InspectorWorkspace({
                           {formatSeverity(activeCtrl.severity)}
                         </span>
                         <span className="task-room-label">
-                          {formatRoomName(activeCtrl.room_code, protocols)}
+                          {activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)}
                         </span>
                       </div>
 
@@ -401,18 +417,23 @@ export function InspectorWorkspace({
                       <div className="capture-stack">
                         {activeCtrl.required_evidence.includes("AUDIO_TAP") && (
                           <div>
+                            <p className="muted-text">Usa la misma herramienta, distancia y tipo de baldosa. Da tres golpes separados en tres segundos.</p>
+                            <button type="button" className="capture-tile" disabled={recording}
+                              onClick={() => onRecordTap(true)}>
+                              {referenceReady ? "Recalibrar referencia de este control" : "Calibrar con baldosa verificada"}
+                            </button>
                             <button
                               type="button"
                               className={`capture-tile ${
                                 recording
                                   ? "recording"
                                   : tapCapture
-                                    ? tapCapture.clipping
+                                    ? tapCapture.comparison === "DIFFERENT"
                                       ? "warn"
                                       : "done"
                                     : ""
                               }`}
-                              onClick={onRecordTap}
+                              onClick={() => onRecordTap(false)}
                               disabled={recording}
                             >
                               <span className="capture-tile-icon" aria-hidden="true">
@@ -429,7 +450,7 @@ export function InspectorWorkspace({
                                 <span className="capture-tile-sub" aria-live="polite">
                                   {tapCapture
                                     ? tapCapture.message
-                                    : "Golpea 3 veces el paño con el celular cerca."}
+                                    : "Mantén el celular cerca y usa la herramienta para golpear."}
                                 </span>
                               </span>
                             </button>
@@ -511,7 +532,7 @@ export function InspectorWorkspace({
                             <div className="photo-preview-frame">
                               <img
                                 src={photoCheck.previewUrl}
-                                alt={`${formatRoomName(activeCtrl.room_code, protocols)}, ${activeCtrl.title}, captura actual`}
+                                alt={`${activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)}, ${activeCtrl.title}, captura actual`}
                               />
                             </div>
                           )}
@@ -787,7 +808,7 @@ export function InspectorWorkspace({
                         <div style={{ minWidth: 0 }}>
                           <div className="step-row-title">{ctrl.title}</div>
                           <div className="step-row-sub">
-                            {formatRoomName(ctrl.room_code, protocols)}
+                            {ctrl.room_label || formatRoomName(ctrl.room_code, protocols)}
                             {ctrl.deferred_reason ? ` · ${ctrl.deferred_reason}` : ""}
                           </div>
                         </div>

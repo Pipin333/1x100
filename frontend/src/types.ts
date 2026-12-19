@@ -1,3 +1,5 @@
+import type { InspectionPlan } from "./lib/planRooms";
+
 export type EvidenceKind = "AUDIO_TAP" | "PHOTO" | "PHYSICAL_CONFIRM";
 export type ControlState =
   | "PENDING"
@@ -44,6 +46,7 @@ export interface ControlInstance {
   instance_id: string;
   session_id: string;
   room_code: string;
+  room_label?: string | null;
   step_code: string;
   step_order: number;
   title: string;
@@ -79,6 +82,7 @@ export interface Observation {
   observation_id: string;
   unit_id: string;
   room_code: string;
+  room_label?: string | null;
   step_code: string;
   severity: "CRITICAL" | "HIGH";
   status: string;
@@ -86,6 +90,8 @@ export interface Observation {
   summary: string;
   inspector_note: string;
   acoustic_classification: string | null;
+  local_comparison?: "SIMILAR" | "DIFFERENT" | "NO_REFERENCE" | null;
+  reference_id?: string | null;
   evidence_before_url: string;
   evidence_after_url: string;
   evidence_pending: boolean;
@@ -104,6 +110,7 @@ export interface ReportVersion {
   report_state: "PARTIAL" | "COMPLETE";
   unit_id: string;
   room_codes: string[];
+  plan?: InspectionPlan | null;
   inspector_id: string;
   protocol_version: string;
   recipient_name: string | null;
@@ -140,6 +147,7 @@ export interface SessionSnapshot {
     site_id: string;
     unit_id: string;
     room_codes: string[];
+    plan?: InspectionPlan | null;
     protocol_version: string;
     inspector_id: string;
     status: string;
@@ -160,7 +168,7 @@ export interface QueuedOperation {
   kind: "CREATE_SESSION" | "EVALUATE_CONTROL" | "CREATE_REPORT";
   session_id: string;
   instance_id?: string;
-  payload: Record<string, string | boolean | string[]>;
+  payload: Record<string, string | boolean | string[] | InspectionPlan>;
   audio_blob?: Blob;
   photo_blob?: Blob;
   captured_at_local: string;

@@ -145,6 +145,12 @@ class OutboxDispatcher:
             return "LOCAL_ONLY"
 
         result = self.channel.send_observation(item.payload)
+        if result.outcome == "PROVIDER_ACCEPTED" and isinstance(self.channel, SimulatedTelegramChannel):
+            self.storage.update_outbox_result(
+                observation_id=item.observation_id, outbox_status="SIMULATED",
+                delivery_status="LOCAL_ONLY", latency_ms=result.latency_ms,
+            )
+            return "LOCAL_ONLY"
         if result.outcome == "PROVIDER_ACCEPTED":
             self.storage.update_outbox_result(
                 observation_id=item.observation_id,
