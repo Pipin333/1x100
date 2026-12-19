@@ -1,4 +1,5 @@
 import { PlanImport } from "./PlanImport";
+import { evaluateStep, measurementBlocker } from "../lib/normativeCheck";
 import { NormativeCheckPanel } from "./NormativeCheckPanel";
 import type { InspectionPlan } from "../lib/planRooms";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -26,7 +27,6 @@ import {
   Plus,
   RefreshCw,
   Send,
-  ShieldAlert,
   Sparkles,
   Volume2,
   WifiOff,
@@ -363,7 +363,7 @@ export function InspectorWorkspace({
     agentAbortRef.current = controller;
     const timeoutId = window.setTimeout(
       () => controller.abort(),
-      captures.length > 1 ? 60000 : hasCapture ? 52000 : 39000
+      captures.length > 1 ? 35000 * captures.length + 20000 : hasCapture ? 52000 : 39000
     );
     try {
       const fd = new FormData();
@@ -465,7 +465,7 @@ export function InspectorWorkspace({
       (lower.includes("golpe") || lower.includes("audio")) &&
       activeCtrl.required_evidence.includes("AUDIO_TAP")
     ) {
-      setCopilotReply(`Escuché "${transcript}". Iniciando prueba de golpe de 3 segundos.`);
+      setCopilotReply(`Escuché "${transcript}". Iniciando prueba de golpe de 5 segundos.`);
       setOfflineTrace("Prueba acústica disparada localmente.");
       onRecordTap(false);
       return;
@@ -751,16 +751,6 @@ export function InspectorWorkspace({
                 </div>
               </div>
 
-              {!assignment && (
-                <div className="banner info">
-                  <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <span>
-                    Falta asignar Encargado de Obra. Puedes inspeccionar igual;
-                    los avisos quedarán pendientes de destinatario.
-                  </span>
-                </div>
-              )}
-
               <button
                 type="button"
                 className="btn btn-primary btn-block"
@@ -769,7 +759,7 @@ export function InspectorWorkspace({
                 disabled={selectedRooms.length === 0 || !protocols}
               >
                 <Play size={18} />
-                Iniciar recorrido guiado
+                Empezar recorrido
               </button>
               </>}
             </section>
@@ -829,9 +819,31 @@ export function InspectorWorkspace({
                   if (tapCapture) providedSet.add("AUDIO_TAP");
                   if (acceptablePhotos.length > 0) providedSet.add("PHOTO");
                   if (physicalConfirmed) providedSet.add("PHYSICAL_CONFIRM");
-                  const allRequiredDone = activeCtrl.required_evidence.every((ev) =>
-                    providedSet.has(ev)
+                  // PHYSICAL_CONFIRM no se pide aparte: tocar "Está bien" es la confirmación humana.
+                  const missingEvidence = activeCtrl.required_evidence.filter(
+                    (ev) => ev !== "PHYSICAL_CONFIRM" && !providedSet.has(ev)
                   );
+                  const allRequiredDone = missingEvidence.length === 0;
+                  const hasRejectedPhoto = photoChecks.some((p) => !p.isAcceptable);
+                  const defs = protocols?.normative_checks?.[activeCtrl.step_code] ?? [];
+                  const blocker = measurementBlocker(evaluateStep(defs, normativeInputs));
+                  const pendingCapture = photoChecks.some(p => p.reviewPending);
+                  const pendingEvidence = pendingCapture || (!acceptablePhotos.length &&
+                    Object.keys(activeCtrl.evidence_urls ?? {}).some(k => k.startsWith("PENDING_PHOTO_")));
+                  const canMarkOk = !pendingEvidence && allRequiredDone && !hasRejectedPhoto && !recording && !blocker;
+                  const okHint = recording
+                    ? "Espera a que termine la grabación del golpe."
+                    : pendingEvidence
+                      ? "Foto pendiente de revisión. Repite la toma para marcar Está bien."
+                      : hasRejectedPhoto
+                        ? "Una foto salió movida. Repítela o quítala."
+                        : missingEvidence.includes("PHOTO") && missingEvidence.includes("AUDIO_TAP")
+                          ? "Falta grabar el golpe y tomar la foto."
+                          : missingEvidence.includes("PHOTO")
+                            ? "Falta tomar la foto."
+                            : missingEvidence.includes("AUDIO_TAP")
+                              ? "Falta grabar el golpe."
+                              : blocker;
                   let proactive: {
                     kind: "warn" | "info" | "ok";
                     text: string;
@@ -841,23 +853,23 @@ export function InspectorWorkspace({
                   if (rejectedPhoto) {
                     proactive = {
                       kind: "warn",
-                      text: `Detecté un problema en una foto: ${formatPhotoIssues(rejectedPhoto.issues)}. Elimínala o repítela antes de cerrar este paso.`,
+                      text: `${formatPhotoIssues(rejectedPhoto.issues)}. Repite la foto o quítala.`,
                     };
                   } else if (tapCapture?.comparison === "DIFFERENT") {
                     proactive = {
                       kind: "warn",
-                      text: "El golpe sonó distinto a tu referencia verificada (posible cerámica soplada). Toma una foto bien iluminada del paño para respaldar el hallazgo.",
+                      text: tapCapture.message,
                       canPrepareFinding: true,
                     };
                   } else if (tapCapture?.comparison === "NO_REFERENCE") {
                     proactive = {
                       kind: "info",
-                      text: "Audio guardado como respaldo orientativo. Si tienes una zona sana del mismo paño, graba primero la referencia para comparar.",
+                      text: tapCapture.message,
                     };
-                  } else if (allRequiredDone) {
+                  } else if (canMarkOk) {
                     proactive = {
                       kind: "ok",
-                      text: "Evidencia capturada. Confirma la revisión personal y completa las mediciones aplicables antes de marcar Conforme.",
+                      text: "Evidencia lista. Si todo se ve bien, toca Está bien.",
                     };
                   }
 
@@ -900,12 +912,17 @@ export function InspectorWorkspace({
                         </div>
                       )}
 
-                      <NormativeCheckPanel
-                        defs={protocols?.normative_checks?.[activeCtrl.step_code] ?? []}
-                        inputs={normativeInputs}
-                        notice={protocols?.normative_exam?.notice ?? null}
-                        onChange={onNormativeInputsChange}
-                      />
+                      {defs.length > 0 && (
+                        <details className="norm-optional">
+                          <summary>{blocker ? "Revisar medidas pendientes" : "Revisar criterios y medidas"}</summary>
+                          <NormativeCheckPanel
+                            defs={defs}
+                            inputs={normativeInputs}
+                            notice={protocols?.normative_exam?.notice ?? null}
+                            onChange={onNormativeInputsChange}
+                          />
+                        </details>
+                      )}
 
                       <div
                         className="evidence-checklist"
@@ -931,7 +948,7 @@ export function InspectorWorkspace({
                             <p className="muted-text">Usa la misma herramienta y superficie. Da entre 3 y 5 golpes firmes y separados en 5 segundos.</p>
                             <button type="button" className="capture-tile" disabled={recording}
                               onClick={() => onRecordTap(true)}>
-                              {referenceReady ? "Recalibrar referencia de este control" : "Calibrar con baldosa verificada"}
+                              {referenceReady ? "Cambiar cerámica de referencia" : "Primero: golpe de referencia (cerámica que sepas firme)"}
                             </button>
                             <button
                               type="button"
@@ -955,60 +972,21 @@ export function InspectorWorkspace({
                                   {recording
                                     ? `Grabando golpes (${recordingSecondsLeft ?? 5} s)...`
                                     : tapCapture
-                                      ? "Repetir prueba de golpe (5 s)"
-                                      : "Grabar golpe de cerámica (5 s)"}
+                                      ? tapCapture.comparison === "DIFFERENT"
+                                        ? "Suena distinto · grabar de nuevo"
+                                        : tapCapture.comparison === "SIMILAR"
+                                          ? "Suena similar · grabar de nuevo"
+                                          : "Golpe guardado · grabar de nuevo"
+                                      : "Grabar golpe (5 seg)"}
                                 </span>
                                 <span className="capture-tile-sub" aria-live="polite">
                                   {tapCapture
                                     ? tapCapture.message
                                     : "Mantén el celular cerca y usa la herramienta para golpear."}
                                 </span>
-                                {tapCapture && typeof tapCapture.lowBandRatio === "number" && (
-                                  <span className="tap-telemetry-line">
-                                    {typeof tapCapture.distance === "number"
-                                      ? `DIST ${tapCapture.distance.toFixed(2)} · `
-                                      : ""}
-                                    BAJA {Math.round(tapCapture.lowBandRatio * 100)}%
-                                    {typeof tapCapture.centroidHz === "number"
-                                      ? ` · ${Math.round(tapCapture.centroidHz)} HZ`
-                                      : ""}
-                                  </span>
-                                )}
                               </span>
                             </button>
                           </div>
-                        )}
-
-                        {(activeCtrl.required_evidence.includes("PHYSICAL_CONFIRM") || activeCtrl.required_evidence.includes("PHOTO")) && (
-                          <label
-                            className={`capture-tile ${physicalConfirmed ? "done" : ""}`}
-                            htmlFor="chk-physical-confirm"
-                          >
-                            <input
-                              id="chk-physical-confirm"
-                              type="checkbox"
-                              className="sr-only"
-                              checked={physicalConfirmed}
-                              onChange={(e) => onPhysicalConfirmChange(e.target.checked)}
-                            />
-                            <span className="capture-tile-icon" aria-hidden="true">
-                              {physicalConfirmed ? (
-                                <CheckCircle2 size={22} />
-                              ) : (
-                                <Wrench size={22} />
-                              )}
-                            </span>
-                            <span className="capture-tile-text">
-                              <span className="capture-tile-title">
-                                Confirmo la revisión personal del control
-                              </span>
-                              <span className="capture-tile-sub">
-                                {physicalConfirmed
-                                  ? "Confirmación lista para este paso."
-                                  : "Toca aquí solo después de verificar el elemento, las pruebas y los criterios aplicables."}
-                              </span>
-                            </span>
-                          </label>
                         )}
 
                         <div>
@@ -1028,7 +1006,7 @@ export function InspectorWorkspace({
                               </span>
                               <span className="capture-tile-text">
                                 <span className="capture-tile-title">
-                                  Tomar foto del paño (hasta {maxPhotos})
+                                  Tomar foto
                                 </span>
                                 <span className="capture-tile-sub" aria-live="polite">
                                   Usa buena luz y encuadra toda la zona.
@@ -1058,20 +1036,15 @@ export function InspectorWorkspace({
                                       </button>
                                     </div>
                                     <div
-                                      className={`photo-telemetry-bar ${p.isAcceptable ? "ok" : "warn"}`}
+                                      className={`photo-telemetry-bar ${p.isAcceptable && !p.reviewPending ? "ok" : "warn"}`}
                                       aria-live="polite"
                                     >
                                       {p.isAcceptable ? (
-                                        <>
-                                          <span>
-                                            NIT {p.sharpness} · {Math.round(p.sizeBytes / 1024)} KB
-                                          </span>
-                                          <strong>OK</strong>
-                                        </>
+                                        <strong>{p.reviewPending ? "Pendiente de revisión" : "Foto lista"}</strong>
                                       ) : (
                                         <>
                                           <span>{formatPhotoIssues(p.issues)}</span>
-                                          <strong>REPETIR</strong>
+                                          <strong>Repetir</strong>
                                         </>
                                       )}
                                     </div>
@@ -1186,13 +1159,13 @@ export function InspectorWorkspace({
                                   className="btn btn-compact btn-warn"
                                   onClick={() => {
                                     const note =
-                                      "Sonido distinto a referencia verificada (posible oquedad)";
+                                      "Sonido diferente a la referencia. Se solicita revisión adicional de la instalación.";
                                     appendQuickChip(note);
                                     setPendingVoiceOutcome("OBSERVED");
                                   }}
                                 >
                                   <AlertTriangle size={14} aria-hidden="true" />
-                                  Preparar hallazgo
+                                  Marcar problema
                                 </button>
                               )}
                             </div>
@@ -1439,28 +1412,36 @@ export function InspectorWorkspace({
                                     ? "btn-ok"
                                     : "btn-danger"
                                 }`}
+                                disabled={pendingVoiceOutcome === "CONFORMANT" && !canMarkOk}
                                 onClick={() =>
                                   handleActionAndReset(pendingVoiceOutcome)
                                 }
                               >
-                                Confirmar{" "}
+                                Confirmar:{" "}
                                 {pendingVoiceOutcome === "CONFORMANT"
-                                  ? "Conforme"
-                                  : "Hallazgo"}
+                                  ? "Está bien"
+                                  : "Tiene problema"}
                               </button>
                             </div>
                           </div>
                         )}
                       </div>
 
+                      {!canMarkOk && okHint && (
+                        <p id="ok-hint" className="ok-hint" role="status" aria-live="polite">
+                          {okHint}
+                        </p>
+                      )}
                       <div className="thumb-decisions">
                         <button
                           type="button"
                           className="btn btn-ok"
+                          disabled={!canMarkOk}
+                          aria-describedby={!canMarkOk && okHint ? "ok-hint" : undefined}
                           onClick={() => handleActionAndReset("CONFORMANT")}
                         >
                           <CheckCircle2 size={20} />
-                          Conforme
+                          Está bien
                         </button>
                         <button
                           type="button"
@@ -1468,10 +1449,16 @@ export function InspectorWorkspace({
                           onClick={() => handleActionAndReset("OBSERVED")}
                         >
                           <AlertTriangle size={20} />
-                          Hallazgo
+                          Tiene problema
                         </button>
                       </div>
 
+                      {pendingCapture && (
+                        <button type="button" className="btn btn-compact btn-ghost"
+                          disabled={recording} onClick={() => handleActionAndReset("INCOMPLETE")}>
+                          Guardar foto y dejar pendiente
+                        </button>
+                      )}
                       <div className="secondary-decisions">
                         <button
                           type="button"
@@ -1483,7 +1470,7 @@ export function InspectorWorkspace({
                           }
                         >
                           <Clock size={15} />
-                          Postergar paso
+                          Saltar por ahora
                         </button>
                         <button
                           type="button"
@@ -1503,8 +1490,8 @@ export function InspectorWorkspace({
                         <div className="inline-drawer">
                           <h3 style={{ marginBottom: 8 }}>
                             {secondaryAction === "DEFERRED"
-                              ? "Motivo para postergar"
-                              : "Motivo obligatorio (No aplica)"}
+                              ? "¿Por qué lo saltas?"
+                              : "¿Por qué no aplica?"}
                           </h3>
                           <div className="chips-grid">
                             {SECONDARY_REASON_CHIPS.map((chip) => (
@@ -1568,7 +1555,7 @@ export function InspectorWorkspace({
                       onClick={onRequestReport}
                     >
                       <Send size={18} />
-                      Enviar informe completo al Encargado
+                      Enviar informe
                     </button>
                     <button
                       type="button"
@@ -1698,8 +1685,8 @@ export function InspectorWorkspace({
                 >
                   <Send size={18} />
                   {session.metrics.pending_p === 0
-                    ? "Enviar informe completo al Encargado"
-                    : "Enviar informe parcial al Encargado"}
+                    ? "Enviar informe"
+                    : "Enviar informe parcial"}
                 </button>
                 <button
                   type="button"
