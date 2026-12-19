@@ -41,7 +41,7 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
       <main id="inicio">
         <section className="landing-hero">
           <div className="landing-container landing-hero-grid">
-            <div>
+            <div className="landing-hero-copy">
               <div className="landing-eyebrow">
                 <ShieldCheck size={15} aria-hidden="true" />
                 Control de calidad en terreno
@@ -73,8 +73,12 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
                 </a>
               </div>
             </div>
+          </div>
+        </section>
 
-            <aside className="hero-flow-card" aria-label="Recorrido Águila en tres pasos">
+        <section className="flow-strip-section" aria-label="Recorrido Águila en tres pasos">
+          <div className="landing-container">
+            <aside className="hero-flow-card">
               <div className="hero-flow-head">
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
                   <img
