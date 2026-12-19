@@ -541,6 +541,13 @@ label:focus-within {
   gap: 4px;
 }
 
+.copilot-norm-notice {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+
 .copilot-resume {
   margin: 6px 0 0;
   font-size: 0.84rem;

@@ -12,7 +12,12 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, Field
 
-from aguila.domain.normativa_catalog import NormativeCatalog, NormativeRule
+from aguila.domain.normativa_catalog import (
+    AVISO_EXAMEN_NORMATIVO,
+    CDT_SOURCE_ID,
+    NormativeCatalog,
+    NormativeRule,
+)
 
 logger = logging.getLogger("aguila.agent")
 
@@ -87,6 +92,9 @@ class AgentTurnResponse(BaseModel):
     resume_prompt: str | None = None
     engine: Literal["REMOTE_LLM", "DETERMINISTIC_FALLBACK"] = "DETERMINISTIC_FALLBACK"
     safety_notice: str | None = None
+    # Aviso del examen normativo de referencia: presente si se cita alguna regla en
+    # borrador de OGUC, RIC, RIDAA o DS 50 (los criterios CDT no lo activan).
+    aviso_normativo: str | None = None
 
 
 def _norm(text: str) -> str:
@@ -215,6 +223,9 @@ def _apply_safety_guardrails(response: AgentTurnResponse) -> AgentTurnResponse:
         notices.append(SAFETY_RIC_ELECTRICAL)
     if notices:
         updates["safety_notice"] = " ".join(notices)
+
+    if any(c.is_draft and c.source != CDT_SOURCE_ID for c in response.citations):
+        updates["aviso_normativo"] = AVISO_EXAMEN_NORMATIVO
 
     return response.model_copy(update=updates) if updates else response
 

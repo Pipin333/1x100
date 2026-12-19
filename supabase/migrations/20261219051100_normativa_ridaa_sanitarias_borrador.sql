@@ -1,5 +1,5 @@
 -- Migración 005: Reglamento de Instalaciones Domiciliarias de Agua Potable y Alcantarillado.
--- Ejecutar después de oguc_rules_postgres.sql.
+-- Ejecutar después de 20261219015400_normativa_oguc_borrador.sql.
 -- Decreto 50 MOP, BCN: versión de referencia 2009-02-10.
 -- Fuente oficial: https://www.bcn.cl/leychile/navegar?idNorma=207101
 -- Texto consolidado de apoyo para los artículos técnicos: https://proyectosanitario.cl/ridda.pdf
