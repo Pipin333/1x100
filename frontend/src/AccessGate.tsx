@@ -10,27 +10,43 @@ export type Identity = {
 
 const cache = "aguila_offline_identity";
 
+function readCachedIdentity(): Identity | null {
+  try {
+    const saved = localStorage.getItem(cache);
+    return saved ? (JSON.parse(saved) as Identity) : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function AccessGate({ onGoLanding }: { onGoLanding?: () => void } = {}) {
   const [user, setUser] = useState<Identity | null>(null);
   const [message, setMessage] = useState("Verificando acceso…");
 
   async function identify() {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4000);
     try {
-      const response = await fetch("/api/v1/auth/me", { cache: "no-store" });
+      const response = await fetch("/api/v1/auth/me", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       if (!response.ok) {
-        sessionStorage.removeItem(cache);
+        localStorage.removeItem(cache);
         setMessage(response.status === 403 ? "Sin permiso para esta obra." : "Inicia sesión para continuar.");
         return;
       }
       const identity: Identity = await response.json();
-      sessionStorage.setItem(cache, JSON.stringify(identity));
+      localStorage.setItem(cache, JSON.stringify(identity));
       setUser(identity);
     } catch {
-      // La identidad local solo permite retomar la captura en esta pestaña.
+      // La identidad local permite retomar la captura tras cerrar/reabrir sin red o con lie-fi.
       // La API vuelve a comprobar la cookie al sincronizar.
-      const saved = sessionStorage.getItem(cache);
-      if (saved && !navigator.onLine) setUser(JSON.parse(saved));
+      const saved = readCachedIdentity();
+      if (saved) setUser(saved);
       else setMessage("Conéctate para iniciar la sesión.");
+    } finally {
+      window.clearTimeout(timer);
     }
   }
 
@@ -53,7 +69,7 @@ export default function AccessGate({ onGoLanding }: { onGoLanding?: () => void }
     try {
       const result = await fetch("/api/v1/auth/logout", {method:"POST"});
       if (!result.ok) throw new Error();
-      sessionStorage.removeItem(cache);
+      localStorage.removeItem(cache);
       window.location.reload();
     } catch { window.alert("Conéctate para cerrar la sesión."); }
   }

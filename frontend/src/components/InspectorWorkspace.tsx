@@ -1,6 +1,6 @@
 import { PlanImport } from "./PlanImport";
 import type { InspectionPlan } from "../lib/planRooms";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -154,6 +154,25 @@ export function InspectorWorkspace({
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaTimerRef = useRef<number | null>(null);
+  const agentAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (mediaTimerRef.current !== null) {
+        window.clearTimeout(mediaTimerRef.current);
+        mediaTimerRef.current = null;
+      }
+      if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
+        mediaRecRef.current.onstop = null;
+        mediaRecRef.current.stop();
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+      mediaRecRef.current = null;
+      agentAbortRef.current?.abort();
+      agentAbortRef.current = null;
+    };
+  }, []);
 
   const progressPct = session
     ? session.metrics.applicable_a > 0
@@ -247,6 +266,10 @@ export function InspectorWorkspace({
     if (!session || !activeCtrl || !online) return false;
     setAsking(true);
     setPendingVoiceOutcome(null);
+    agentAbortRef.current?.abort();
+    const controller = new AbortController();
+    agentAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 16000);
     try {
       const fd = new FormData();
       fd.append("session_id", session.session.session_id);
@@ -259,7 +282,11 @@ export function InspectorWorkspace({
       if (text) fd.append("transcript_text", text);
       if (audioBlob) fd.append("audio", audioBlob, "voice.webm");
 
-      const res = await fetch("/api/v1/agent/turn", { method: "POST", body: fd });
+      const res = await fetch("/api/v1/agent/turn", {
+        method: "POST",
+        body: fd,
+        signal: controller.signal,
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       applyAgentResponse(data);
@@ -267,6 +294,10 @@ export function InspectorWorkspace({
     } catch {
       return false;
     } finally {
+      window.clearTimeout(timeoutId);
+      if (agentAbortRef.current === controller) {
+        agentAbortRef.current = null;
+      }
       setAsking(false);
     }
   }
@@ -427,8 +458,9 @@ export function InspectorWorkspace({
           }
           void sendAgentTurn({ audioBlob: blob }).then((ok) => {
             if (!ok) {
-              setCopilotReply("Sin respuesta del servidor de voz. Usando modo local.");
-              startSpeechRecognitionFallback();
+              setCopilotReply(
+                "Sin respuesta del servidor de voz. Toca 'Hablar' nuevamente o usa las consultas rápidas."
+              );
             }
           });
         };
