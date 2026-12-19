@@ -20,7 +20,9 @@ from aguila.backend.normativa import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MIGRACION = REPO_ROOT / "supabase/migrations/20261219015400_normativa_oguc_borrador.sql"
+MIGRACIONES = REPO_ROOT / "supabase/migrations"
+MIGRACION = MIGRACIONES / "20261219015400_normativa_oguc_borrador.sql"
+MIGRACIONES_NORMATIVA = sorted(MIGRACIONES.glob("*_normativa_oguc_*.sql"))
 
 
 class _FakeCursor:
@@ -63,6 +65,25 @@ def test_migracion_no_valida_reglas():
     insert = sql.split("INSERT INTO normativa.reglas", 1)[1].split("ON CONFLICT", 1)[0]
     assert "'validada'" not in insert
     assert "WHERE estado = 'validada'" in sql
+
+
+def test_migraciones_oguc_en_orden():
+    nombres = [m.name for m in MIGRACIONES_NORMATIVA]
+    assert nombres[0] == MIGRACION.name
+    assert len(nombres) >= 3
+
+
+@pytest.mark.parametrize("migracion", MIGRACIONES_NORMATIVA[1:], ids=lambda m: m.name)
+def test_migraciones_posteriores_solo_agregan_borradores(migracion: Path):
+    sql = migracion.read_text(encoding="utf-8")
+    assert not re.search(r"\b(UPDATE|DELETE|DROP|ALTER|TRUNCATE)\b", sql, re.IGNORECASE)
+    insert = sql.split("INSERT INTO normativa.reglas", 1)[1].split("ON CONFLICT", 1)[0]
+    assert "'validada'" not in insert
+    # La vista operativa base solo se define en la 001; las nuevas vistas dependen de ella.
+    assert "VIEW normativa.reglas_operativas" not in sql
+    vistas = re.findall(r"CREATE OR REPLACE VIEW (normativa\.\w+)", sql)
+    assert vistas
+    assert sql.count("normativa.reglas_operativas") >= len(vistas)
 
 
 def test_modo_operativo_usa_solo_vista_validada_y_parametros():
@@ -136,6 +157,17 @@ def test_integracion_postgres():
         assert {r["id"] for r in demo["reglas"]} >= {"OGUC-A13", "OGUC-A15", "OGUC-A17"}
         operativa = consultar_reglas(conn, ["bano_accesible"], "operativa")
         assert operativa["reglas"] == []  # nada validado todavía
+        demo_nuevas = consultar_reglas(conn, ["muro_cortafuego", "puerta_escape"], "demo")
+        ids = {r["id"] for r in demo_nuevas["reglas"]}
+        assert {"OGUC-I01", "OGUC-I10", "OGUC-S12", "OGUC-S13"} <= ids
+        with conn.cursor() as cur:
+            for vista in (
+                "resistencia_fuego_operativa",
+                "factores_ocupacion_operativos",
+                "escaleras_evacuacion_operativas",
+            ):
+                cur.execute(f"SELECT count(*) FROM normativa.{vista}")
+                assert cur.fetchone()[0] == 0, vista
         with pytest.raises(Exception):
             with conn.cursor() as cur:
                 cur.execute("UPDATE normativa.reglas SET estado = 'retirada'")
