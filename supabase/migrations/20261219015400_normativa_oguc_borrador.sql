@@ -1,5 +1,5 @@
 -- PostgreSQL: catálogo inicial OGUC para agente de inspección multimodal.
--- Ejecutar desde backend/migraciones con usuario autorizado; no exponer escritura al agente.
+-- Ejecutar desde supabase/migrations con usuario autorizado; no exponer escritura al agente.
 -- Fuente: Normativa OGUC.docx (extracto aportado); referencia BCN consolidada 2026-10-02.
 -- Selección parcial, no catálogo exhaustivo ni certificación. Validar aplicación y versión
 -- según permiso, destino, régimen transitorio y etapa de obra. Revisión profesional obligatoria.
