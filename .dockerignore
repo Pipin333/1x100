@@ -12,6 +12,8 @@ data/audio/
 *.db-wal
 *.db-shm
 node_modules/
+**/node_modules/
+.scratch/
 frontend/dist/
 .agents/
 .gemini/

@@ -13,19 +13,16 @@ SET nombre = 'RIC N°11 - Instalaciones especiales (SEC, Res. Ex. N° 33.877 de 
     version_referencia = DATE '2021-07-12'
 WHERE id = 'RIC11-SEC-2026-12-19';
 
---    RIC N°04 - Conductores y canalizaciones: mismas fechas que el N°11, dictado el
---    30-12-2020 y vigente desde el 12-07-2021 (dato del dueño). Número de resolución
---    pendiente de confirmar. El id se conserva (lo referencian RIC-E05 a RIC-E07).
+--    RIC N°04, portada oficial SEC. Se conserva el id de la fuente.
+--    https://www.sec.cl/sitio-web/descargar/598/conductores-proteccion-puesta-a-tierra/31372/ric-n04-conductores-y-canalizaciones.pdf
 --    RIC N°10 no cambia: su fecha sigue siendo la de consulta hasta confirmar su vigencia.
 UPDATE normativa.fuentes
-SET nombre = 'RIC N°04 - Conductores y canalizaciones (SEC, dictado 30-12-2020, resolución pendiente; vigente desde 12-07-2021)',
+SET nombre = 'RIC N°04 - Conductores y canalizaciones (SEC, Res. Ex. N° 33.877 de 30-12-2020; vigente desde 12-07-2021)',
     version_referencia = DATE '2021-07-12'
 WHERE id = 'RIC04-SEC-2026-12-19';
 
--- 2) OGUC-A21 (art. 4.1.7 n.º 6 c), barras de apoyo): el texto oficial dice literalmente
---    "diámetro entre 3,5 cm y de un largo mínimo de 0,60 m". La norma está redactada así y
---    no fija máximo: se registra mínimo 3,5 cm sin máximo. La revisión 1 marcaba la fuente
---    como incompleta; se retira y se agrega la revisión 2 en borrador.
+-- 2) OGUC-A21. El texto no permite deducir un intervalo de diámetro.
+--    https://www.bcn.cl/leychile/navegar?idNorma=8201 (art. 4.1.7, numeral 6 c).
 UPDATE normativa.reglas
 SET estado = 'retirada'
 WHERE id = 'OGUC-A21' AND revision = 1 AND estado = 'borrador';
@@ -33,7 +30,7 @@ WHERE id = 'OGUC-A21' AND revision = 1 AND estado = 'borrador';
 INSERT INTO normativa.reglas
 (id,revision,fuente_id,articulo,categoria,objeto,metodo,aplica_si,requisito,evidencia_requerida)
 VALUES
-('OGUC-A21', 2, 'OGUC-2026-10-02', '4.1.7 n.º 6 c)', 'accesibilidad', 'inodoro', 'medicion', 'Barras de apoyo del WC accesible bajo numeral 6 c).', 'Diámetro mínimo 3,5 cm, sin máximo; longitud mínima 0,60 m; ubicación vertical a 0,75 m del piso terminado; superficie antideslizante. Redacción literal de la norma: "diámetro entre 3,5 cm y de un largo mínimo de 0,60 m" (no indica límite superior de diámetro).', 'Medir diámetro, largo y altura; ficha/inspección de superficie; no inferir resistencia del anclaje desde foto.')
+('OGUC-A21', 2, 'OGUC-2026-10-02', '4.1.7 n.º 6 c)', 'accesibilidad', 'inodoro', 'medicion', 'Barras de apoyo del WC accesible bajo numeral 6 c).', 'Diámetro pendiente de interpretación profesional. Texto OGUC «tener un diámetro entre 3,5 cm y de un largo mínimo de 0,60 m». Barras antideslizantes a 0,75 m del piso terminado.', 'Medir diámetro, largo y altura; ficha/inspección de superficie; no inferir resistencia del anclaje desde foto.')
 ON CONFLICT (id,revision) DO NOTHING;
 
 -- 3) Tabla de resistencia al fuego (art. 4.3.3): el guion "-" de la tabla oficial se guarda

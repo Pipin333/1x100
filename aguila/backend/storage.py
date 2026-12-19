@@ -1,4 +1,4 @@
-"""Almacenamiento SQLite WAL extendido para sesiones, controles, informes y outbox (Rev. 3)."""
+"""Almacenamiento transaccional para sesiones, controles, informes y outbox (Rev. 3)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import TYPE_CHECKING, Iterator
+
+if TYPE_CHECKING:
+    from aguila.backend.postgres import PostgresConnection
 
 from aguila.domain.models import (
     ControlAttempt,
@@ -39,15 +42,31 @@ class OutboxItem:
 
 
 class AguilaV2Storage:
-    """Persistencia local ACID sobre SQLite en modo WAL."""
+    """Persistencia en SQLite WAL o PostgreSQL por obra."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(
+        self, db_path: Path, *, engine: str = "sqlite", dsn: str = "", scope: str = ""
+    ) -> None:
         self.db_path = db_path
+        self._postgres = None
+        if engine == "postgres":
+            if not dsn.strip():
+                raise ValueError("Falta AGUILA_DATABASE_URL")
+            from aguila.backend.postgres import PostgresBackend
+
+            self._postgres = PostgresBackend(dsn, scope)
+            return
+        if engine != "sqlite":
+            raise ValueError("AGUILA_DB_ENGINE debe ser sqlite o postgres")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self, *, read_only: bool = False) -> Iterator[sqlite3.Connection | PostgresConnection]:
+        if self._postgres is not None:
+            with self._postgres.connect(read_only=read_only) as conn:
+                yield conn
+            return
         conn = sqlite3.connect(str(self.db_path), timeout=10.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
@@ -212,7 +231,7 @@ class AguilaV2Storage:
                 """
             )
 
-    def _recompute_unit_status(self, conn: sqlite3.Connection, unit_id: str) -> None:
+    def _recompute_unit_status(self, conn: sqlite3.Connection | PostgresConnection, unit_id: str) -> None:
         """Actualiza aptitud de entrega según observaciones críticas abiertas."""
         row = conn.execute(
             """
@@ -264,7 +283,7 @@ class AguilaV2Storage:
 
     def get_site_assignment(self, site_id: str) -> SiteAssignment | None:
         """Obtiene el encargado asignado de la obra o ``None`` si falta."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT site_id, site_name, manager_name, manager_channel FROM site_assignments WHERE site_id = ?",
                 (site_id,),
@@ -286,7 +305,7 @@ class AguilaV2Storage:
 
     def list_site_assignments(self) -> list[SiteAssignment]:
         """Lista todas las asignaciones de obra registradas."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT site_id, site_name, manager_name, manager_channel FROM site_assignments ORDER BY site_id ASC"
             ).fetchall()
@@ -304,7 +323,7 @@ class AguilaV2Storage:
 
     def lookup_idempotency(self, op_id: str) -> tuple[str, dict[str, object]] | None:
         """Retorna ``(content_sha256, response_dict)`` si ``op_id`` ya fue procesado."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT content_sha256, response_json FROM idempotency_ops WHERE op_id = ?",
                 (op_id,),
@@ -319,8 +338,9 @@ class AguilaV2Storage:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO idempotency_ops (op_id, content_sha256, response_json, created_at)
+                INSERT INTO idempotency_ops (op_id, content_sha256, response_json, created_at)
                 VALUES (?, ?, ?, ?)
+                ON CONFLICT DO NOTHING
                 """,
                 (op_id, content_sha256, json.dumps(response_dict, ensure_ascii=False), now_iso),
             )
@@ -391,7 +411,7 @@ class AguilaV2Storage:
             self._recompute_unit_status(conn, session.unit_id)
         return session
 
-    def _fetch_session(self, conn: sqlite3.Connection, session_id: str) -> InspectionSession | None:
+    def _fetch_session(self, conn: sqlite3.Connection | PostgresConnection, session_id: str) -> InspectionSession | None:
         row = conn.execute(
             "SELECT * FROM inspection_sessions WHERE session_id = ?",
             (session_id,),
@@ -413,12 +433,12 @@ class AguilaV2Storage:
 
     def get_session(self, session_id: str) -> InspectionSession | None:
         """Obtiene una sesión de inspección por ID."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             return self._fetch_session(conn, session_id)
 
     def list_sessions(self) -> list[InspectionSession]:
         """Lista sesiones de inspección ordenadas de más reciente a más antigua."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT * FROM inspection_sessions ORDER BY updated_at DESC"
             ).fetchall()
@@ -452,7 +472,7 @@ class AguilaV2Storage:
 
     def list_control_instances(self, session_id: str) -> list[ControlInstance]:
         """Lista instancias de control pertenecientes a una sesión."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT payload_json FROM control_instances WHERE session_id = ? ORDER BY room_code, step_code, instance_id",
                 (session_id,),
@@ -462,7 +482,7 @@ class AguilaV2Storage:
 
     def get_control_instance(self, instance_id: str) -> ControlInstance | None:
         """Obtiene una instancia de control individual."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT payload_json FROM control_instances WHERE instance_id = ?",
                 (instance_id,),
@@ -471,7 +491,7 @@ class AguilaV2Storage:
 
     def next_attempt_number(self, instance_id: str) -> int:
         """Retorna el siguiente número secuencial de intento para una instancia."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT COALESCE(MAX(attempt_no), 0) AS max_no FROM control_attempts WHERE instance_id = ?",
                 (instance_id,),
@@ -540,10 +560,11 @@ class AguilaV2Storage:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO evidence_blobs (
+                INSERT INTO evidence_blobs (
                     evidence_id, instance_id, observation_id, kind, file_path,
                     sha256, size_bytes, quality_json, captured_by, captured_at_local
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT DO NOTHING
                 """,
                 (
                     evidence_id,
@@ -564,7 +585,8 @@ class AguilaV2Storage:
     ) -> tuple[InspectionReportVersion, bool]:
         """La clave del cliente, la versión y el estado de la visita se confirman juntos."""
         with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+            if self._postgres is None:
+                conn.execute("BEGIN IMMEDIATE")
             prior = conn.execute(
                 """SELECT request_hash, payload_json FROM report_requests
                    JOIN inspection_reports USING(report_id)
@@ -576,9 +598,9 @@ class AguilaV2Storage:
                     raise ValueError("La operación corresponde a otra solicitud.")
                 return InspectionReportVersion.model_validate_json(prior["payload_json"]), False
             version = conn.execute(
-                "SELECT COALESCE(MAX(version_no),0)+1 FROM inspection_reports WHERE session_id=?",
+                "SELECT COALESCE(MAX(version_no),0)+1 AS next_version FROM inspection_reports WHERE session_id=?",
                 (report.session_id,),
-            ).fetchone()[0]
+            ).fetchone()["next_version"]
             report = report.model_copy(update={
                 "version_no": version, "report_id": f"rep_{report.session_id}_v{version}"
             })
@@ -612,7 +634,7 @@ class AguilaV2Storage:
 
     def next_report_version(self, session_id: str) -> int:
         """Retorna el siguiente número de versión de informe para una sesión."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT COALESCE(MAX(version_no), 0) AS max_v FROM inspection_reports WHERE session_id = ?",
                 (session_id,),
@@ -621,7 +643,7 @@ class AguilaV2Storage:
 
     def list_reports(self, session_id: str | None = None) -> list[InspectionReportVersion]:
         """Lista informes versionados emitidos."""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             if session_id:
                 rows = conn.execute(
                     "SELECT payload_json FROM inspection_reports WHERE session_id = ? ORDER BY version_no DESC",
@@ -647,9 +669,10 @@ class AguilaV2Storage:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO unit_inspections (
+                INSERT INTO unit_inspections (
                     inspection_id, unit_id, room_code, subcontractor_id, inspected_at, origin
                 ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT DO NOTHING
                 """,
                 (inspection_id, unit_id, room_code, subcontractor_id, inspected_at, origin),
             )
@@ -718,9 +741,10 @@ class AguilaV2Storage:
                 insp_id = f"insp_{record.subcontractor_id}_{record.unit_id}"
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO unit_inspections (
+                    INSERT INTO unit_inspections (
                         inspection_id, unit_id, room_code, subcontractor_id, inspected_at, origin
                     ) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT DO NOTHING
                     """,
                     (
                         insp_id,
@@ -735,7 +759,7 @@ class AguilaV2Storage:
             return record, True
 
     def get_observation(self, observation_id: str) -> ObservationRecord | None:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT payload_json FROM observations WHERE observation_id = ?",
                 (observation_id,),
@@ -764,7 +788,7 @@ class AguilaV2Storage:
         if not include_seed:
             clauses.append("origin = 'FIELD_INSPECTION'")
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 f"SELECT payload_json FROM observations {where_sql} ORDER BY created_at DESC",
                 tuple(params),
@@ -893,7 +917,7 @@ class AguilaV2Storage:
             return updated
 
     def list_pending_outbox(self) -> list[OutboxItem]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 """
                 SELECT o.outbox_id, o.observation_id, o.status, o.attempts,
@@ -958,14 +982,14 @@ class AguilaV2Storage:
             return rec
 
     def outbox_depth(self) -> dict[str, int]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT status, COUNT(*) AS cnt FROM notification_outbox GROUP BY status"
             ).fetchall()
         return {row["status"]: int(row["cnt"]) for row in rows}
 
     def list_inspected_units_by_subcontractor(self) -> dict[str, set[str]]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT subcontractor_id, unit_id FROM unit_inspections"
             ).fetchall()
@@ -975,7 +999,7 @@ class AguilaV2Storage:
         return grouped
 
     def list_unit_summaries(self, unit_filter: str | None = None) -> list[UnitStatusSummary]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             if unit_filter:
                 unit_rows = conn.execute(
                     "SELECT unit_id, handover_status FROM units WHERE unit_id = ?",

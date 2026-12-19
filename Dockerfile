@@ -1,4 +1,12 @@
-FROM python:3.12-slim AS builder
+FROM node:22-slim AS frontend-builder
+
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend ./
+RUN npm run build
+
+FROM python:3.12-slim AS py-builder
 
 ENV PIP_NO_CACHE_DIR=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -16,21 +24,24 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     AGUILA_DB_PATH=/app/data/aguila_v2.db \
-    AGUILA_EVIDENCE_DIR=/app/data/evidence
+    AGUILA_EVIDENCE_DIR=/app/data/evidence \
+    AGUILA_FRONTEND_DIST=/app/frontend/dist
 
 RUN useradd --create-home --shell /bin/sh aguila
 WORKDIR /app
 
-COPY --from=builder /opt/venv /opt/venv
+COPY --from=py-builder /opt/venv /opt/venv
+COPY --from=frontend-builder /frontend/dist ./frontend/dist
 COPY aguila ./aguila
 COPY config ./config
 COPY data/fixtures ./data/fixtures
+COPY supabase/migrations ./supabase/migrations
 
 RUN mkdir -p /app/data/evidence && chown -R aguila:aguila /app
 USER aguila
 
 EXPOSE 8000
-HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')" || exit 1
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\",\"8000\")}/api/v1/health')" || exit 1
 
-CMD ["uvicorn", "aguila.backend.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec uvicorn aguila.backend.app:create_app --factory --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
