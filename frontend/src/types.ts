@@ -13,7 +13,10 @@ export type SyncState =
   | "SYNCING"
   | "CONFIRMED"
   | "CONFLICT"
-  | "RECOVERABLE_ERROR";
+  | "RETRY_WAIT"
+  | "AUTH_REQUIRED"
+  | "NEEDS_REVIEW"
+  | "DEAD_LETTER";
 
 export interface SiteAssignment {
   site_id: string;
@@ -172,6 +175,9 @@ export interface QueuedOperation {
   audio_blob?: Blob;
   photo_blob?: Blob;
   captured_at_local: string;
+  seq?: number;
   sync_state: SyncState;
   last_error?: string;
+  attempts?: number;
+  retry_at?: number;
 }

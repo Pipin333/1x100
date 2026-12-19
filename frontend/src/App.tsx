@@ -13,8 +13,12 @@ import {
   loadLocalSessions,
   loadPreload,
   saveLocalSession,
+  saveSyncedSession,
   savePreload,
   updateOpState,
+  hasPendingOps,
+  isReviewState,
+  failureState,
 } from "./lib/idb";
 import { formatEvidenceKind, formatPhotoIssues } from "./lib/labels";
 import { processAndCheckPhoto, type ClientPhotoCheck } from "./lib/photoCheck";
@@ -64,7 +68,12 @@ export default function App({
   const [protocols, setProtocols] = useState<ProtocolsPayload | null>(null);
   const [assignment, setAssignment] = useState<SiteAssignment | null>(null);
   const [preloadedAt, setPreloadedAt] = useState<string | null>(null);
-  const [session, setSession] = useState<SessionSnapshot | null>(null);
+  const [session, setSessionState] = useState<SessionSnapshot | null>(null);
+  const sessionRef = useRef<SessionSnapshot | null>(null);
+  function setSession(snapshot: SessionSnapshot | null) {
+    sessionRef.current = snapshot;
+    setSessionState(snapshot);
+  }
   const [ops, setOps] = useState<QueuedOperation[]>([]);
   const [banner, setBanner] = useState<{
     kind: "ok" | "warn" | "danger" | "info";
@@ -85,6 +94,10 @@ export default function App({
   const [recording, setRecording] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const syncingRef = useRef(false);
+  const syncAgainRef = useRef(false);
+  const retryTimerRef = useRef<number | undefined>(undefined);
+  const mountedRef = useRef(true);
+  const [syncing, setSyncing] = useState(false);
 
   // Bandeja Encargado de Obra e histórico
   const [inboxReports, setInboxReports] = useState<ReportVersion[]>([]);
@@ -96,6 +109,7 @@ export default function App({
     () => ops.filter((o) => o.sync_state !== "CONFIRMED").length,
     [ops]
   );
+  const reviewOpsCount = ops.filter(op => isReviewState(op.sync_state)).length;
 
   function resetCaptureDraft() {
     setTapCapture(null);
@@ -136,7 +150,7 @@ export default function App({
     setAssignment(pre.assignment);
     setPreloadedAt(pre.preloadedAt);
     const localSessions = await loadLocalSessions();
-    if (localSessions.length > 0 && !session) {
+    if (localSessions.length > 0 && !sessionRef.current) {
       localSessions.sort((a, b) =>
         b.session.updated_at.localeCompare(a.session.updated_at)
       );
@@ -175,8 +189,13 @@ export default function App({
     }
   }
 
+  function syncFetch(url: string, init?: RequestInit) {
+    return fetch(url, {...init, signal: AbortSignal.timeout(12000)});
+  }
+
   async function syncOutbox() {
-    if (syncingRef.current) return;
+    if (!mountedRef.current) return;
+    if (syncingRef.current) { syncAgainRef.current = true; return; }
     if (!navigator.onLine) {
       setBanner({
         kind: "warn",
@@ -184,28 +203,30 @@ export default function App({
       });
       return;
     }
+    window.clearTimeout(retryTimerRef.current);
     syncingRef.current = true;
+    setSyncing(true);
     try {
       const queue = await listOps();
       let synced = 0;
       const blocked = new Set<string>();
       for (const op of queue) {
-        if (op.sync_state === "CONFLICT") blocked.add(op.session_id);
         if (op.sync_state === "CONFIRMED" || blocked.has(op.session_id)) continue;
+        if (isReviewState(op.sync_state) || (op.retry_at ?? 0) > Date.now()) {
+          blocked.add(op.session_id);
+          continue;
+        }
+        if (!navigator.onLine || !mountedRef.current) break;
         await updateOpState(op.op_id, "SYNCING");
+        let status: number | undefined;
         try {
+          let r: Response;
           if (op.kind === "CREATE_SESSION") {
-            const r = await fetch("/api/v1/sessions", {
+            r = await syncFetch("/api/v1/sessions", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(op.payload),
             });
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            const snap = (await r.json()) as SessionSnapshot;
-            await saveLocalSession(snap);
-            setSession(snap);
-            await updateOpState(op.op_id, "CONFIRMED");
-            synced++;
           } else if (op.kind === "EVALUATE_CONTROL" && op.instance_id) {
             const fd = new FormData();
             fd.append("op_id", op.op_id);
@@ -215,59 +236,57 @@ export default function App({
             }
             if (op.audio_blob) fd.append("audio", op.audio_blob, "tap.wav");
             if (op.photo_blob) fd.append("photo", op.photo_blob, "evidence.jpg");
-            const r = await fetch(
+            r = await syncFetch(
               `/api/v1/sessions/${op.session_id}/controls/${op.instance_id}/evaluate`,
               { method: "POST", body: fd }
             );
-            if (r.status === 409) {
-              blocked.add(op.session_id);
-              await updateOpState(
-                op.op_id,
-                "CONFLICT",
-                "Registro duplicado con contenido distinto."
-              );
-              continue;
-            }
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
-            if (resSnap.ok) {
-              const snap = (await resSnap.json()) as SessionSnapshot;
-              await saveLocalSession(snap);
-              setSession(snap);
-            }
-            await updateOpState(op.op_id, "CONFIRMED");
-            synced++;
           } else if (op.kind === "CREATE_REPORT") {
-            const r = await fetch(`/api/v1/sessions/${op.session_id}/reports`, {
+            r = await syncFetch(`/api/v1/sessions/${op.session_id}/reports`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({...op.payload, op_id: op.op_id}),
             });
-            if (r.status === 409) {
-              blocked.add(op.session_id);
-              await updateOpState(op.op_id, "CONFLICT", "Informe en conflicto.");
-              continue;
-            }
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
-            if (resSnap.ok) {
-              const snap = (await resSnap.json()) as SessionSnapshot;
-              await saveLocalSession(snap);
-              setSession(snap);
-            }
-            await updateOpState(op.op_id, "CONFIRMED");
-            synced++;
+          } else {
+            status = 422;
+            throw new Error("Operación local inválida.");
           }
+          if (!r.ok) { status = r.status; throw new Error(`HTTP ${r.status}`); }
+          await updateOpState(op.op_id, "CONFIRMED");
+          synced++;
         } catch (err) {
           blocked.add(op.session_id);
+          const failure = failureState(status, op.attempts ?? 0);
           await updateOpState(
-            op.op_id,
-            "RECOVERABLE_ERROR",
-            (err as Error).message
+            op.op_id, failure.sync_state, (err as Error).message, failure.attempts, failure.retry_at
           );
+          if (status === undefined || status === 401) break;
         }
       }
-      setOps(await listOps());
+      const remaining = await listOps();
+      setOps(remaining);
+      // Confirma el snapshot solo al finalizar la visita completa de la cola.
+      // La comprobación dentro de IDB también protege altas durante el GET.
+      const active = sessionRef.current;
+      if (active && !hasPendingOps(remaining, active.session.session_id) &&
+          queue.some(op => op.session_id === active.session.session_id)) {
+        try {
+          const response = await syncFetch(`/api/v1/sessions/${active.session.session_id}`);
+          if (response.ok && sessionRef.current === active && mountedRef.current) {
+            const snap = await response.json() as SessionSnapshot;
+            if (sessionRef.current === active && await saveSyncedSession(snap) && sessionRef.current === active) {
+              setSession(snap);
+            }
+          }
+        } catch { /* El ACK ya está persistido; conservar el snapshot local. */ }
+      }
+      const heads = new Map<string, QueuedOperation>();
+      for (const op of remaining) {
+        if (op.sync_state !== "CONFIRMED" && !heads.has(op.session_id)) heads.set(op.session_id, op);
+      }
+      const deadlines = [...heads.values()].filter(op => op.sync_state === "RETRY_WAIT").map(op => op.retry_at ?? Date.now());
+      if (deadlines.length && navigator.onLine && mountedRef.current) {
+        retryTimerRef.current = window.setTimeout(() => void syncOutbox(), Math.max(250, Math.min(...deadlines) - Date.now()));
+      }
       if (blocked.size) {
         setBanner({kind:"warn", text:"Hay registros sin sincronizar. Verifica la sesión y reintenta."});
       } else if (synced > 0) {
@@ -277,8 +296,29 @@ export default function App({
         });
         loadInbox();
       }
+    } catch (error) {
+      setBanner({kind:"danger", text:`No se pudo leer o actualizar la cola local: ${(error as Error).message}`});
     } finally {
       syncingRef.current = false;
+      setSyncing(false);
+      if (syncAgainRef.current) {
+        syncAgainRef.current = false;
+        if (navigator.onLine && mountedRef.current) void syncOutbox();
+      }
+    }
+  }
+
+  async function retryOutbox() {
+    if (syncingRef.current || !navigator.onLine) return;
+    try {
+      for (const op of await listOps()) {
+        if (["RETRY_WAIT", "AUTH_REQUIRED", "DEAD_LETTER"].includes(op.sync_state)) {
+          await updateOpState(op.op_id, "PENDING", undefined, 0);
+        }
+      }
+      await syncOutbox();
+    } catch (error) {
+      setBanner({kind:"danger", text:`No se pudo reintentar: ${(error as Error).message}`});
     }
   }
 
@@ -309,13 +349,15 @@ export default function App({
   }
 
   useEffect(() => {
+    mountedRef.current = true;
     refreshLocal().then(() => {
       if (navigator.onLine) {
         prepareOffline();
         loadInbox();
         loadScorecards();
+        void syncOutbox();
       }
-    });
+    }).catch(error => setBanner({kind:"danger", text:`No se pudo abrir el almacenamiento local: ${error.message}`}));
     const onOnline = () => {
       setOnline(true);
       syncOutbox();
@@ -324,6 +366,8 @@ export default function App({
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     return () => {
+      mountedRef.current = false;
+      window.clearTimeout(retryTimerRef.current);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       stopSpeaking();
@@ -403,8 +447,8 @@ export default function App({
       observations: [],
       reports: [],
     };
-    await saveLocalSession(snap);
-    await enqueueOp({
+    try {
+      await enqueueOp({
       op_id: makeId("op"),
       kind: "CREATE_SESSION",
       session_id: sid,
@@ -417,7 +461,11 @@ export default function App({
       },
       captured_at_local: nowIso,
       sync_state: "PENDING",
-    });
+      }, snap);
+    } catch (error) {
+      setBanner({kind:"danger", text:`No se pudo guardar la visita: ${(error as Error).message}`});
+      return;
+    }
     resetCaptureDraft();
     setSelectedInstanceId(null);
     setSession(snap);
@@ -566,8 +614,8 @@ export default function App({
       omitted_controls: rec.omitted,
     };
 
-    await saveLocalSession(updatedSnap);
-    await enqueueOp({
+    try {
+      await enqueueOp({
       op_id: makeId("op"),
       kind: "EVALUATE_CONTROL",
       session_id: session.session.session_id,
@@ -590,7 +638,11 @@ export default function App({
       photo_blob: photoCheck?.isAcceptable ? photoCheck.blob : undefined,
       captured_at_local: nowIso,
       sync_state: "PENDING",
-    });
+      }, updatedSnap);
+    } catch (error) {
+      setBanner({kind:"danger", text:`No se pudo guardar el control y su evidencia: ${(error as Error).message}`});
+      return;
+    }
 
     setSession(updatedSnap);
     setSelectedInstanceId(null);
@@ -607,14 +659,19 @@ export default function App({
   async function requestReport() {
     if (!session) return;
     const nowIso = new Date().toISOString();
-    await enqueueOp({
+    try {
+      await enqueueOp({
       op_id: makeId("op"),
       kind: "CREATE_REPORT",
       session_id: session.session.session_id,
       payload: { allow_partial: true, actor_id: session.session.inspector_id },
       captured_at_local: nowIso,
       sync_state: "PENDING",
-    });
+      });
+    } catch (error) {
+      setBanner({kind:"danger", text:`No se pudo encolar el informe: ${(error as Error).message}`});
+      return;
+    }
     setOps(await listOps());
     setBanner({
       kind: "ok",
@@ -870,6 +927,25 @@ export default function App({
           </div>
         )}
 
+        {role === "inspector" && pendingOpsCount > 0 && (
+          <section className="card" aria-label="Estado de sincronización">
+            <div className="row-between" style={{flexWrap:"wrap", gap:8}}>
+              <div>
+                <strong>{pendingOpsCount - reviewOpsCount} pendientes · {reviewOpsCount} en revisión</strong>
+                {syncing && <div className="muted-text">Sincronizando…</div>}
+                {reviewOpsCount > 0 && <div className="muted-text">Los registros posteriores de la visita esperan al anterior.</div>}
+              </div>
+              <button type="button" className="btn btn-compact" disabled={!online || syncing} onClick={retryOutbox}>Reintentar cola</button>
+            </div>
+            {reviewOpsCount > 0 && <details>
+              <summary>Ver registros en revisión</summary>
+              <ul>{ops.filter(op => isReviewState(op.sync_state)).map(op => <li key={op.op_id}>
+                {op.kind} · {({AUTH_REQUIRED:"Inicia sesión de nuevo", NEEDS_REVIEW:"Requiere corregir", CONFLICT:"Conflicto de contenido", DEAD_LETTER:"Intentos agotados"} as Record<string,string>)[op.sync_state]}
+                {op.last_error && ` (${op.last_error})`}
+              </li>)}</ul>
+            </details>}
+          </section>
+        )}
         {role === "inspector" ? (
           <InspectorWorkspace
             online={online}
