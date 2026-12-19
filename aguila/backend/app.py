@@ -31,6 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from aguila.backend.access import install_access
 
+from aguila.backend.agent import ConversationalAgentService
 from aguila.backend.notifier import (
     NotificationChannel,
     OutboxDispatcher,
@@ -67,6 +68,7 @@ from aguila.domain.models import (
     ReportState,
     SiteAssignment,
 )
+from aguila.domain.normativa_catalog import NormativeCatalog
 from aguila.domain.scoring import SubcontractorReliabilityScorer
 from aguila.domain.session_engine import (
     compute_session_metrics,
@@ -210,6 +212,8 @@ def create_app(
     )
     vlm_analyzer: VlmAnalyzer = analyzer or DeterministicOfflineAnalyzer()
     scorer = SubcontractorReliabilityScorer()
+    normative_catalog = NormativeCatalog.from_migrations_dir(Path("supabase/migrations"))
+    agent_service = ConversationalAgentService(catalog=normative_catalog)
     hub = _WebSocketHub()
 
     app = FastAPI(title="Águila 2.0 API Core (Rev. 3)", version="2.1.0")
@@ -1208,6 +1212,60 @@ def create_app(
             "scorecards": [c.model_dump() for c in cards],
             "note": "Módulo complementario de calidad histórica (no mide completitud contractual).",
         }
+
+    @app.get("/api/v1/agent/status")
+    async def get_agent_status() -> dict[str, Any]:
+        return agent_service.status()
+
+    @app.post("/api/v1/agent/turn")
+    async def post_agent_turn(
+        transcript_text: str = Form(default=""),
+        session_id: str = Form(default=""),
+        instance_id: str = Form(default=""),
+        photo_status: str = Form(default=""),
+        tap_comparison: str = Form(default=""),
+        audio: UploadFile | None = File(default=None),
+    ) -> dict[str, Any]:
+        state_summary: dict[str, Any] = {
+            "photo_status": photo_status,
+            "tap_comparison": tap_comparison,
+        }
+        if session_id:
+            session = storage.get_session(session_id)
+            if session is not None:
+                controls = storage.list_control_instances(session_id)
+                metrics = compute_session_metrics(controls)
+                state_summary.update(
+                    {
+                        "unit_id": session.unit_id,
+                        "applicable_a": metrics.applicable_a,
+                        "evaluated_e": metrics.evaluated_e,
+                        "pending_p": metrics.pending_p,
+                    }
+                )
+                active = next(
+                    (c for c in controls if c.instance_id == instance_id),
+                    select_next_control(controls),
+                )
+                if active is not None:
+                    state_summary.update(
+                        {
+                            "room_code": active.room_code,
+                            "step_code": active.step_code,
+                            "step_title": active.title,
+                            "voice_prompt": active.voice_prompt,
+                            "tolerance_ref": active.tolerance_ref,
+                        }
+                    )
+        audio_bytes = await audio.read() if audio is not None else None
+        filename = (audio.filename or "voice.webm") if audio is not None else "voice.webm"
+        result = await agent_service.handle_turn(
+            transcript_text=transcript_text,
+            audio_bytes=audio_bytes,
+            audio_filename=filename,
+            state_summary=state_summary,
+        )
+        return result.model_dump()
 
     @app.post("/api/v1/reports/reception")
     async def create_reception_report(
