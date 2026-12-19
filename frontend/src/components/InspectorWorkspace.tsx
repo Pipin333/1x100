@@ -1,6 +1,6 @@
 import { PlanImport } from "./PlanImport";
 import type { InspectionPlan } from "../lib/planRooms";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -143,6 +143,17 @@ export function InspectorWorkspace({
   const [pendingVoiceOutcome, setPendingVoiceOutcome] = useState<
     "CONFORMANT" | "OBSERVED" | null
   >(null);
+  const [askText, setAskText] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [copilotCitations, setCopilotCitations] = useState<
+    Array<{ rule_id: string; source: string; article: string; snippet: string; is_draft: boolean }>
+  >([]);
+  const [copilotSafetyNotice, setCopilotSafetyNotice] = useState<string | null>(null);
+  const [copilotResume, setCopilotResume] = useState<string | null>(null);
+  const [copilotEngine, setCopilotEngine] = useState<string | null>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const mediaTimerRef = useRef<number | null>(null);
 
   const progressPct = session
     ? session.metrics.applicable_a > 0
@@ -164,23 +175,149 @@ export function InspectorWorkspace({
     onInspectorTextChange(trimmed ? `${trimmed}. ${chip}` : chip);
   }
 
+  function clearCopilotTurn() {
+    setPendingVoiceOutcome(null);
+    setCopilotReply(null);
+    setCopilotCitations([]);
+    setCopilotSafetyNotice(null);
+    setCopilotResume(null);
+    setCopilotEngine(null);
+  }
+
   function handleActionAndReset(
     outcome: "CONFORMANT" | "OBSERVED" | "INCOMPLETE" | "DEFERRED" | "NOT_APPLICABLE"
   ) {
     onSubmitAction(outcome);
     setSecondaryAction(null);
     setShowNoteInput(false);
-    setPendingVoiceOutcome(null);
-    setCopilotReply(null);
+    clearCopilotTurn();
   }
 
-  function handlePushToTalk() {
-    if (!activeCtrl) return;
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setPendingVoiceOutcome(null);
+  function applyAgentResponse(data: {
+    transcript: string;
+    speech_reply: string;
+    action: string;
+    args?: Record<string, string>;
+    citations?: Array<{ rule_id: string; source: string; article: string; snippet: string; is_draft: boolean }>;
+    requires_confirmation?: boolean;
+    resume_prompt?: string | null;
+    engine?: string;
+    safety_notice?: string | null;
+  }) {
+    setCopilotReply(data.speech_reply);
+    setCopilotCitations(data.citations ?? []);
+    setCopilotSafetyNotice(data.safety_notice ?? null);
+    setCopilotResume(data.resume_prompt ?? null);
+    setCopilotEngine(data.engine ?? null);
+    onSpeakPrompt(data.speech_reply);
 
+    if (data.args?.note) {
+      appendQuickChip(data.args.note);
+    }
+    if (data.action === "REPEAT_STEP" && activeCtrl) {
+      onSpeakPrompt(activeCtrl.voice_prompt);
+    } else if (data.action === "TRIGGER_PHOTO") {
+      document.getElementById("inp-step-photo")?.focus();
+    } else if (
+      data.action === "TRIGGER_TAP_TEST" &&
+      activeCtrl?.required_evidence.includes("AUDIO_TAP")
+    ) {
+      onRecordTap(false);
+    } else if (data.action === "OPEN_FINDING") {
+      setPendingVoiceOutcome("OBSERVED");
+    } else if (data.action === "MARK_CONFORMANT") {
+      setPendingVoiceOutcome("CONFORMANT");
+    } else if (data.action === "NEXT_CONTROL" && session) {
+      const next = session.controls.find(
+        (c) =>
+          c.instance_id !== activeCtrl?.instance_id &&
+          (c.control_state === "PENDING" || c.control_state === "INCOMPLETE")
+      );
+      if (next) onSelectControl(next.instance_id);
+    }
+  }
+
+  async function sendAgentTurn({
+    text,
+    audioBlob,
+  }: {
+    text?: string;
+    audioBlob?: Blob;
+  }): Promise<boolean> {
+    if (!session || !activeCtrl || !online) return false;
+    setAsking(true);
+    setPendingVoiceOutcome(null);
+    try {
+      const fd = new FormData();
+      fd.append("session_id", session.session.session_id);
+      fd.append("instance_id", activeCtrl.instance_id);
+      fd.append(
+        "photo_status",
+        photoCheck ? (photoCheck.isAcceptable ? "OK" : "REJECTED") : "MISSING"
+      );
+      fd.append("tap_comparison", tapCapture?.comparison ?? "NONE");
+      if (text) fd.append("transcript_text", text);
+      if (audioBlob) fd.append("audio", audioBlob, "voice.webm");
+
+      const res = await fetch("/api/v1/agent/turn", { method: "POST", body: fd });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      applyAgentResponse(data);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  function runLocalVoiceRouter(transcript: string) {
+    if (!activeCtrl) return;
+    const lower = transcript.toLowerCase();
+    if (!transcript) {
+      setCopilotReply("No alcancé a escuchar bien. Intenta nuevamente.");
+      return;
+    }
+    if (lower.includes("repite") || lower.includes("escuchar")) {
+      onSpeakPrompt(activeCtrl.voice_prompt);
+      setCopilotReply(`Repetido: "${activeCtrl.voice_prompt}"`);
+      return;
+    }
+    if (lower.includes("foto") || lower.includes("cámara") || lower.includes("camara")) {
+      document.getElementById("inp-step-photo")?.focus();
+      setCopilotReply(`Escuché "${transcript}". Toca "Tomar foto del paño" para capturar la evidencia.`);
+      return;
+    }
+    if (
+      (lower.includes("golpe") || lower.includes("audio")) &&
+      activeCtrl.required_evidence.includes("AUDIO_TAP")
+    ) {
+      setCopilotReply(`Escuché "${transcript}". Iniciando prueba de golpe de 3 segundos.`);
+      onRecordTap(false);
+      return;
+    }
+    if (
+      lower.includes("hallazgo") ||
+      lower.includes("soplad") ||
+      lower.includes("huec") ||
+      lower.includes("falla")
+    ) {
+      appendQuickChip(transcript);
+      setPendingVoiceOutcome("OBSERVED");
+      setCopilotReply(`Escuché "${transcript}". ¿Confirmo registrar un hallazgo con esa nota?`);
+      return;
+    }
+    if (lower.includes("conforme") || lower.includes("listo") || lower === "ok") {
+      setPendingVoiceOutcome("CONFORMANT");
+      setCopilotReply(`Escuché "${transcript}". ¿Confirmo marcar este paso como Conforme?`);
+      return;
+    }
+    appendQuickChip(transcript);
+    setCopilotReply(`Nota agregada por voz: "${transcript}".`);
+  }
+
+  function startSpeechRecognitionFallback() {
+    if (!activeCtrl) return;
     type SpeechRecInstance = {
       lang: string;
       continuous: boolean;
@@ -198,11 +335,10 @@ export function InspectorWorkspace({
     const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!Ctor) {
       setCopilotReply(
-        "Modo voz listo para conectar el nodo de faena (GTX 1660). Mientras tanto puedes tocar Escuchar o usar notas rápidas."
+        "Modo voz offline no disponible en este navegador. Usa los botones de consulta rápida o notas."
       );
       return;
     }
-
     try {
       const rec = new Ctor();
       rec.lang = "es-CL";
@@ -210,52 +346,15 @@ export function InspectorWorkspace({
       rec.interimResults = false;
       setListening(true);
       setCopilotReply("Escuchando… habla breve junto al micrófono.");
-
       rec.onresult = (ev) => {
         const transcript = (ev.results?.[0]?.[0]?.transcript ?? "").trim();
-        const lower = transcript.toLowerCase();
-        if (!transcript) {
-          setCopilotReply("No alcancé a escuchar bien. Intenta nuevamente.");
-          return;
+        if (online) {
+          void sendAgentTurn({ text: transcript }).then((ok) => {
+            if (!ok) runLocalVoiceRouter(transcript);
+          });
+        } else {
+          runLocalVoiceRouter(transcript);
         }
-        if (lower.includes("repite") || lower.includes("escuchar")) {
-          onSpeakPrompt(activeCtrl.voice_prompt);
-          setCopilotReply(`Repetido: "${activeCtrl.voice_prompt}"`);
-          return;
-        }
-        if (lower.includes("foto") || lower.includes("cámara") || lower.includes("camara")) {
-          document.getElementById("inp-step-photo")?.focus();
-          setCopilotReply(`Escuché "${transcript}". Toca "Tomar foto del paño" para capturar la evidencia.`);
-          return;
-        }
-        if (
-          (lower.includes("golpe") || lower.includes("audio")) &&
-          activeCtrl.required_evidence.includes("AUDIO_TAP")
-        ) {
-          setCopilotReply(`Escuché "${transcript}". Iniciando prueba de golpe de 3 segundos.`);
-          onRecordTap(false);
-          return;
-        }
-        if (
-          lower.includes("hallazgo") ||
-          lower.includes("soplad") ||
-          lower.includes("huec") ||
-          lower.includes("falla")
-        ) {
-          const current = inspectorText.trim();
-          onInspectorTextChange(current ? `${current}. ${transcript}` : transcript);
-          setPendingVoiceOutcome("OBSERVED");
-          setCopilotReply(`Escuché "${transcript}". ¿Confirmo registrar un hallazgo con esa nota?`);
-          return;
-        }
-        if (lower.includes("conforme") || lower.includes("listo") || lower === "ok") {
-          setPendingVoiceOutcome("CONFORMANT");
-          setCopilotReply(`Escuché "${transcript}". ¿Confirmo marcar este paso como Conforme?`);
-          return;
-        }
-        const current = inspectorText.trim();
-        onInspectorTextChange(current ? `${current}. ${transcript}` : transcript);
-        setCopilotReply(`Nota agregada por voz: "${transcript}".`);
       };
       rec.onerror = () => {
         setCopilotReply(
@@ -267,7 +366,92 @@ export function InspectorWorkspace({
     } catch {
       setListening(false);
       setCopilotReply(
-        "Modo voz listo para conectar el nodo de faena (GTX 1660). Mientras tanto puedes tocar Escuchar o usar notas rápidas."
+        "No se pudo activar el micrófono. Usa los botones de consulta rápida o notas."
+      );
+    }
+  }
+
+  function stopMediaRecording() {
+    if (mediaTimerRef.current !== null) {
+      window.clearTimeout(mediaTimerRef.current);
+      mediaTimerRef.current = null;
+    }
+    if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
+      mediaRecRef.current.stop();
+    }
+  }
+
+  async function handlePushToTalk() {
+    if (!activeCtrl) return;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    // Segundo toque detiene grabación y envía al backend.
+    if (listening && mediaRecRef.current) {
+      stopMediaRecording();
+      return;
+    }
+
+    setPendingVoiceOutcome(null);
+    setCopilotSafetyNotice(null);
+
+    if (
+      online &&
+      typeof MediaRecorder !== "undefined" &&
+      navigator.mediaDevices?.getUserMedia
+    ) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : undefined;
+        const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        const chunks: BlobPart[] = [];
+        mediaRecRef.current = recorder;
+        setListening(true);
+        setCopilotReply("Grabando… toca otra vez para enviar (máx. 8 s).");
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) chunks.push(ev.data);
+        };
+        recorder.onstop = () => {
+          mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+          mediaStreamRef.current = null;
+          mediaRecRef.current = null;
+          setListening(false);
+          const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+          if (blob.size < 256) {
+            setCopilotReply("Audio muy corto. Intenta hablar un segundo más.");
+            return;
+          }
+          void sendAgentTurn({ audioBlob: blob }).then((ok) => {
+            if (!ok) {
+              setCopilotReply("Sin respuesta del servidor de voz. Usando modo local.");
+              startSpeechRecognitionFallback();
+            }
+          });
+        };
+        recorder.start();
+        mediaTimerRef.current = window.setTimeout(stopMediaRecording, 8000);
+        return;
+      } catch {
+        setListening(false);
+      }
+    }
+
+    startSpeechRecognitionFallback();
+  }
+
+  async function handleQuickNormQuery(query: string) {
+    if (!activeCtrl) return;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    const ok = await sendAgentTurn({ text: query });
+    if (!ok) {
+      setCopilotReply(
+        "Sin conexión para consultar el catálogo normativo ahora. Sigue la referencia CDT visible en la tarjeta."
       );
     }
   }
@@ -782,22 +966,101 @@ export function InspectorWorkspace({
                             </div>
                           </div>
                         )}
+                        <div className="copilot-quick-queries" aria-label="Consultas normativas rápidas">
+                          {[
+                            "¿Tolerancia cerámica soplada y ceja?",
+                            "¿Enchufes permitidos cerca de ducha?",
+                            "¿Prueba de presión manómetro RIDAA?",
+                          ].map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              className="chip-btn"
+                              disabled={asking || !online}
+                              onClick={() => void handleQuickNormQuery(q)}
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </div>
                         <button
                           type="button"
                           className={`ptt-btn ${listening ? "listening" : ""}`}
-                          onClick={handlePushToTalk}
-                          disabled={listening}
+                          onClick={() => void handlePushToTalk()}
+                          disabled={asking}
                           aria-pressed={listening}
                         >
                           <Mic size={20} aria-hidden="true" />
                           {listening
-                            ? "Escuchando… habla ahora"
-                            : "Hablar con Águila"}
+                            ? "Detener y enviar audio"
+                            : asking
+                              ? "Consultando a Águila…"
+                              : "Hablar con Águila"}
                         </button>
+                        <form
+                          className="copilot-ask-row"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const q = askText.trim();
+                            if (!q || asking) return;
+                            setAskText("");
+                            void handleQuickNormQuery(q);
+                          }}
+                        >
+                          <label htmlFor="copilot-ask-input" className="sr-only">
+                            Consultar norma o dar instrucción por texto
+                          </label>
+                          <input
+                            id="copilot-ask-input"
+                            value={askText}
+                            onChange={(e) => setAskText(e.target.value)}
+                            placeholder="Ej. ¿altura lavamanos OGUC?"
+                          />
+                          <button
+                            type="submit"
+                            className="btn btn-compact btn-primary"
+                            disabled={asking || !askText.trim() || !online}
+                          >
+                            Preguntar
+                          </button>
+                        </form>
                         {copilotReply && (
-                          <p className="copilot-reply" role="status" aria-live="polite">
-                            {copilotReply}
-                          </p>
+                          <div className="copilot-reply" role="status" aria-live="polite">
+                            <p style={{ margin: 0 }}>{copilotReply}</p>
+                            {copilotEngine && (
+                              <span className="copilot-engine-tag">
+                                {copilotEngine === "REMOTE_LLM"
+                                  ? "Motor GPU (faena)"
+                                  : "Catálogo local determinista"}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {copilotSafetyNotice && (
+                          <div className="copilot-safety" role="alert">
+                            <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                            <span>{copilotSafetyNotice}</span>
+                          </div>
+                        )}
+                        {copilotCitations.length > 0 && (
+                          <div className="copilot-citations" aria-label="Referencias normativas">
+                            {copilotCitations.map((c) => (
+                              <div key={c.rule_id} className="citation-card">
+                                <div className="row-between">
+                                  <strong>
+                                    {c.rule_id} · {c.article}
+                                  </strong>
+                                  <span className="badge warn">
+                                    {c.is_draft ? "Borrador referencial" : "Validada"}
+                                  </span>
+                                </div>
+                                <span>{c.snippet}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {copilotResume && (
+                          <p className="copilot-resume">{copilotResume}</p>
                         )}
                         {pendingVoiceOutcome && (
                           <div className="copilot-confirm">

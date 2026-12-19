@@ -1,0 +1,136 @@
+"""Nodo de inferencia liviano para PC con GPU (GTX 1660 · Ollama + faster-whisper)."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from pydantic import BaseModel
+
+OLLAMA_URL = os.getenv("AGUILA_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+NODE_TOKEN = os.getenv("AGUILA_INFERENCE_TOKEN", "").strip()
+WHISPER_MODEL_NAME = os.getenv("AGUILA_WHISPER_MODEL", "small")
+WHISPER_DEVICE = os.getenv("AGUILA_WHISPER_DEVICE", "cuda")
+WHISPER_COMPUTE = os.getenv("AGUILA_WHISPER_COMPUTE", "int8")
+
+app = FastAPI(title="Águila Inference Node (GTX 1660)", version="1.0.0")
+_whisper_model: Any = None
+
+
+def _check_auth(authorization: str | None) -> None:
+    if not NODE_TOKEN:
+        return
+    expected = f"Bearer {NODE_TOKEN}"
+    if authorization != expected:
+        raise HTTPException(status_code=401, detail="Token inválido.")
+
+
+def _get_whisper() -> Any:
+    global _whisper_model
+    if _whisper_model is None:
+        from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+
+        _whisper_model = WhisperModel(
+            WHISPER_MODEL_NAME,
+            device=WHISPER_DEVICE,
+            compute_type=WHISPER_COMPUTE,
+        )
+    return _whisper_model
+
+
+class ChatRequest(BaseModel):
+    model: str = "qwen2.5:3b"
+    messages: list[dict[str, str]]
+    format: dict[str, Any] | str | None = None
+
+
+@app.get("/health")
+async def health() -> dict[str, Any]:
+    ollama_ok = False
+    models: list[str] = []
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            res = await client.get(f"{OLLAMA_URL}/api/tags")
+            if res.is_success:
+                ollama_ok = True
+                models = [m.get("name", "") for m in res.json().get("models", [])]
+    except httpx.HTTPError:
+        ollama_ok = False
+
+    try:
+        import faster_whisper  # noqa: F401
+
+        whisper_installed = True
+    except ImportError:
+        whisper_installed = False
+
+    return {
+        "status": "ok" if ollama_ok else "degraded",
+        "ollama_url": OLLAMA_URL,
+        "ollama_models": models,
+        "faster_whisper_installed": whisper_installed,
+        "whisper_model": WHISPER_MODEL_NAME,
+        "whisper_device": WHISPER_DEVICE,
+    }
+
+
+@app.post("/transcribe")
+async def transcribe(
+    audio: UploadFile = File(...),
+    authorization: str | None = Header(default=None),
+) -> dict[str, str]:
+    _check_auth(authorization)
+    raw = await audio.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Audio vacío.")
+
+    suffix = Path(audio.filename or "voice.webm").suffix or ".webm"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(raw)
+        tmp_path = Path(tmp.name)
+
+    try:
+        model = _get_whisper()
+        segments, _ = model.transcribe(
+            str(tmp_path),
+            language="es",
+            vad_filter=True,
+        )
+        text = " ".join(seg.text.strip() for seg in segments).strip()
+        return {"text": text}
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Falta instalar faster-whisper en este nodo.",
+        ) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@app.post("/chat")
+async def chat(
+    body: ChatRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _check_auth(authorization)
+    payload: dict[str, Any] = {
+        "model": body.model,
+        "messages": body.messages,
+        "stream": False,
+        "keep_alive": "15m",
+        "options": {"num_ctx": 4096, "temperature": 0.1},
+    }
+    if body.format is not None:
+        payload["format"] = body.format
+    try:
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            res = await client.post(f"{OLLAMA_URL}/api/chat", json=payload)
+        if not res.is_success:
+            raise HTTPException(status_code=502, detail=f"Ollama HTTP {res.status_code}")
+        return res.json()
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail=f"Ollama no disponible: {exc}") from exc

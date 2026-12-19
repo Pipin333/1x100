@@ -1,0 +1,399 @@
+"""Servicio conversacional híbrido de 1 turno para Águila (GPU remota + fallback determinista)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import unicodedata
+from typing import Any, Literal
+
+import httpx
+from pydantic import BaseModel, Field
+
+from aguila.domain.normativa_catalog import NormativeCatalog, NormativeRule
+
+AgentAction = Literal[
+    "NONE",
+    "MARK_CONFORMANT",
+    "OPEN_FINDING",
+    "TRIGGER_PHOTO",
+    "TRIGGER_TAP_TEST",
+    "NEXT_CONTROL",
+    "REPEAT_STEP",
+]
+
+SAFETY_RIDAA_R03 = (
+    "No presurizar ni intervenir instalaciones por instrucción del agente; "
+    "solo respaldar con foto legible del manómetro y acta firmada."
+)
+SAFETY_RIC_ELECTRICAL = (
+    "No abrir tableros ni cajas energizadas ni manipular conductores; "
+    "verificar solo de forma externa y segura."
+)
+
+SYSTEM_PROMPT = (
+    "Eres Águila, copiloto de inspección de obra en Chile. "
+    "Responde en español chileno técnico, claro y breve (máximo 2 frases en speech_reply). "
+    "Usa únicamente las reglas normativas entregadas en el contexto; no inventes artículos ni tolerancias. "
+    "Reglas de seguridad inviolables: nunca instruyas a presurizar instalaciones (RIDAA-R03), "
+    "abrir tableros o cajas energizadas (RIC-E04, RIC-E07) ni tocar conductores. "
+    "Nunca cierres hallazgos automáticamente ni declares incumplimiento jurídico definitivo desde una foto. "
+    "Si el inspector pide marcar CONFORME o registrar HALLAZGO, devuelve requires_confirmation=true. "
+    "Responde exclusivamente en el JSON del esquema solicitado."
+)
+
+
+class NormativeCitation(BaseModel):
+    """Cita normativa en borrador referencial para mostrar al inspector."""
+
+    rule_id: str
+    source: str
+    article: str
+    snippet: str
+    is_draft: bool = True
+
+
+class AgentTurnResponse(BaseModel):
+    """Salida estructurada validada de un turno conversacional."""
+
+    transcript: str
+    speech_reply: str
+    action: AgentAction = "NONE"
+    args: dict[str, str] = Field(default_factory=dict)
+    citations: list[NormativeCitation] = Field(default_factory=list)
+    requires_confirmation: bool = False
+    resume_prompt: str | None = None
+    engine: Literal["REMOTE_LLM", "DETERMINISTIC_FALLBACK"] = "DETERMINISTIC_FALLBACK"
+    safety_notice: str | None = None
+
+
+def _norm(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text.lower())
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).strip()
+
+
+def _to_citation(rule: NormativeRule) -> NormativeCitation:
+    snippet = rule.requisito.strip()
+    if len(snippet) > 220:
+        snippet = snippet[:217].rstrip() + "..."
+    return NormativeCitation(
+        rule_id=rule.rule_id,
+        source=rule.source_id,
+        article=rule.article,
+        snippet=snippet,
+        is_draft=rule.is_draft,
+    )
+
+
+def _apply_safety_guardrails(response: AgentTurnResponse) -> AgentTurnResponse:
+    """Fuerza invariantes de seguridad y confirmación humana tras cualquier motor."""
+    updates: dict[str, Any] = {}
+    if response.action in ("OPEN_FINDING", "MARK_CONFORMANT"):
+        updates["requires_confirmation"] = True
+
+    cited_ids = {c.rule_id for c in response.citations}
+    notices: list[str] = []
+    if response.safety_notice:
+        notices.append(response.safety_notice)
+    if "RIDAA-R03" in cited_ids and SAFETY_RIDAA_R03 not in notices:
+        notices.append(SAFETY_RIDAA_R03)
+    if ({"RIC-E04", "RIC-E07"} & cited_ids) and SAFETY_RIC_ELECTRICAL not in notices:
+        notices.append(SAFETY_RIC_ELECTRICAL)
+    if notices:
+        updates["safety_notice"] = " ".join(notices)
+
+    return response.model_copy(update=updates) if updates else response
+
+
+class ConversationalAgentService:
+    """Orquesta un turno de voz/texto usando nodo GPU remoto con fallback determinista."""
+
+    def __init__(
+        self,
+        catalog: NormativeCatalog,
+        inference_url: str | None = None,
+        inference_token: str | None = None,
+        model_name: str | None = None,
+    ) -> None:
+        self.catalog = catalog
+        self.inference_url = (
+            inference_url
+            if inference_url is not None
+            else os.getenv("AGUILA_INFERENCE_URL", "")
+        ).rstrip("/")
+        self.inference_token = (
+            inference_token
+            if inference_token is not None
+            else os.getenv("AGUILA_INFERENCE_TOKEN", "")
+        ).strip()
+        self.model_name = (
+            model_name
+            if model_name is not None
+            else os.getenv("AGUILA_LLM_MODEL", "qwen2.5:3b")
+        ).strip() or "qwen2.5:3b"
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "rules_loaded": len(self.catalog.rules),
+            "remote_configured": bool(self.inference_url),
+            "model": self.model_name,
+        }
+
+    def _auth_headers(self) -> dict[str, str]:
+        if not self.inference_token:
+            return {}
+        return {"Authorization": f"Bearer {self.inference_token}"}
+
+    async def handle_turn(
+        self,
+        *,
+        transcript_text: str = "",
+        audio_bytes: bytes | None = None,
+        audio_filename: str = "voice.webm",
+        state_summary: dict[str, Any] | None = None,
+    ) -> AgentTurnResponse:
+        state = state_summary or {}
+        transcript = transcript_text.strip()
+
+        # Transcripción opcional vía nodo GTX 1660 si llegó audio sin texto.
+        if audio_bytes and not transcript and self.inference_url:
+            transcript = await self._remote_transcribe(audio_bytes, audio_filename)
+
+        if not transcript:
+            return AgentTurnResponse(
+                transcript="",
+                speech_reply=(
+                    "No recibí audio comprensible. Intenta hablar más cerca o "
+                    "usa los botones de consulta rápida."
+                ),
+                action="NONE",
+                resume_prompt=self._build_resume_prompt(state),
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        rules = self.catalog.search(
+            transcript,
+            room_code=str(state.get("room_code") or "") or None,
+            step_code=str(state.get("step_code") or "") or None,
+            limit=3,
+        )
+
+        if self.inference_url:
+            remote = await self._remote_chat(transcript, state, rules)
+            if remote is not None:
+                return _apply_safety_guardrails(remote)
+
+        return _apply_safety_guardrails(
+            self._deterministic_turn(transcript, state, rules)
+        )
+
+    async def _remote_transcribe(self, audio_bytes: bytes, filename: str) -> str:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                res = await client.post(
+                    f"{self.inference_url}/transcribe",
+                    headers=self._auth_headers(),
+                    files={"audio": (filename, audio_bytes, "audio/webm")},
+                )
+            if res.is_success:
+                return str(res.json().get("text") or "").strip()
+        except (httpx.HTTPError, ValueError):
+            return ""
+        return ""
+
+    async def _remote_chat(
+        self,
+        transcript: str,
+        state: dict[str, Any],
+        rules: list[NormativeRule],
+    ) -> AgentTurnResponse | None:
+        context_block = {
+            "estado_inspeccion": state,
+            "reglas_normativas_borrador": [
+                {
+                    "rule_id": r.rule_id,
+                    "source": r.source_id,
+                    "article": r.article,
+                    "requisito": r.requisito,
+                    "evidencia": r.evidencia_requerida,
+                }
+                for r in rules
+            ],
+            "mensaje_inspector": transcript,
+        }
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(context_block, ensure_ascii=False)},
+            ],
+            "format": AgentTurnResponse.model_json_schema(),
+        }
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                res = await client.post(
+                    f"{self.inference_url}/chat",
+                    headers=self._auth_headers(),
+                    json=payload,
+                )
+            if not res.is_success:
+                return None
+            raw_content = res.json().get("message", {}).get("content", "")
+            parsed = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
+            parsed["transcript"] = transcript
+            parsed["engine"] = "REMOTE_LLM"
+            if not parsed.get("citations") and rules:
+                parsed["citations"] = [_to_citation(r).model_dump() for r in rules]
+            if not parsed.get("resume_prompt"):
+                parsed["resume_prompt"] = self._build_resume_prompt(state)
+            return AgentTurnResponse.model_validate(parsed)
+        except (httpx.HTTPError, ValueError, TypeError):
+            return None
+
+    def _build_resume_prompt(self, state: dict[str, Any]) -> str | None:
+        step_title = str(state.get("step_title") or "").strip()
+        if not step_title:
+            return None
+        return f"Volviendo al paso actual: {step_title}."
+
+    def _deterministic_turn(
+        self,
+        transcript: str,
+        state: dict[str, Any],
+        rules: list[NormativeRule],
+    ) -> AgentTurnResponse:
+        norm = _norm(transcript)
+        resume = self._build_resume_prompt(state)
+        citations = [_to_citation(r) for r in rules]
+
+        is_question = "?" in transcript or bool(
+            re.search(
+                r"\b(norma|tolerancia|dice|oguc|ric|ridaa|cdt|altura|ancho|presion|ceja|cuanto|cuanta|pide|exige|permitid)\b",
+                norm,
+            )
+        )
+
+        # Priorizar preguntas normativas cuando hay reglas coincidentes.
+        if is_question and rules:
+            top = rules[0]
+            short_req = top.requisito.rstrip(".")
+            if len(short_req) > 190:
+                short_req = short_req[:187].rstrip() + "..."
+            reply = (
+                f"Según {top.rule_id} ({top.article}, borrador referencial): {short_req}."
+            )
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply=reply,
+                action="NONE",
+                citations=citations,
+                requires_confirmation=False,
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        if any(k in norm for k in ("repite", "escuchar", "otra vez")):
+            prompt_text = str(state.get("voice_prompt") or state.get("step_title") or "")
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply=prompt_text or "Repitiendo instrucción del paso actual.",
+                action="REPEAT_STEP",
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        if any(k in norm for k in ("foto", "camara")):
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply="Listo. Toca 'Tomar foto del paño' para capturar la evidencia con buena luz.",
+                action="TRIGGER_PHOTO",
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        if any(k in norm for k in ("golpe", "audio", "acustic", "sonar")):
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply="Iniciando prueba acústica de golpe de 3 segundos.",
+                action="TRIGGER_TAP_TEST",
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        if any(k in norm for k in ("siguiente", "avanza", "salta")):
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply="Pasemos al siguiente control pendiente en tu recorrido.",
+                action="NEXT_CONTROL",
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        if any(
+            k in norm
+            for k in (
+                "hallazgo",
+                "soplad",
+                "huec",
+                "malo",
+                "falla",
+                "fisura",
+                "filtracion",
+                "desnivel",
+                "roto",
+                "suelt",
+            )
+        ):
+            extra = (
+                f" Referencia: {rules[0].rule_id}."
+                if rules
+                else ""
+            )
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply=(
+                    f"Entendido: '{transcript}'.{extra} ¿Confirmo registrar un hallazgo con esta nota?"
+                ),
+                action="OPEN_FINDING",
+                args={"note": transcript},
+                citations=citations,
+                requires_confirmation=True,
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        if re.search(r"\b(conforme|listo|todo bien|ok|aprobado)\b", norm):
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply="¿Confirmo marcar este paso como Conforme?",
+                action="MARK_CONFORMANT",
+                requires_confirmation=True,
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        if rules:
+            top = rules[0]
+            short_req = top.requisito.rstrip(".")
+            if len(short_req) > 190:
+                short_req = short_req[:187].rstrip() + "..."
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply=(
+                    f"Encontré referencia en {top.rule_id} ({top.article}): {short_req}."
+                ),
+                action="NONE",
+                citations=citations,
+                resume_prompt=resume,
+                engine="DETERMINISTIC_FALLBACK",
+            )
+
+        return AgentTurnResponse(
+            transcript=transcript,
+            speech_reply=f"Nota anotada: '{transcript}'.",
+            action="NONE",
+            args={"note": transcript},
+            resume_prompt=resume,
+            engine="DETERMINISTIC_FALLBACK",
+        )
