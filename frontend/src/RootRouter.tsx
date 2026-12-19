@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import AccessGate from "./AccessGate";
+import { InstallPromptBanner } from "./components/InstallPromptBanner";
 import { LandingPage } from "./components/LandingPage";
 
 function getCurrentPath(): string {
@@ -26,9 +27,16 @@ export default function RootRouter() {
     window.scrollTo({ top: 0 });
   }
 
-  if (path.startsWith("/app")) {
-    return <AccessGate onGoLanding={() => navigate("/")} />;
-  }
+  const inApp = path.startsWith("/app");
 
-  return <LandingPage onStartDemo={() => navigate("/app")} />;
+  return (
+    <>
+      {inApp ? (
+        <AccessGate onGoLanding={() => navigate("/")} />
+      ) : (
+        <LandingPage onStartDemo={() => navigate("/app")} />
+      )}
+      <InstallPromptBanner elevated={inApp} />
+    </>
+  );
 }
