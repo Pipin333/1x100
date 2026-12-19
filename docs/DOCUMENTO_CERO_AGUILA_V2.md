@@ -3,7 +3,7 @@
 > **Equipo:** **1X100** — Felipe Riquelme (Líder · Contacto principal), Alexander Colque, Rodolfo Recabarren  
 > **Competencia:** Hack 2026 CChC · Track 2: *Agentes para la Obra*  
 > **Repositorio Oficial:** `https://github.com/hack-cchc-2026/1x100`  
-> **Actualización:** 18 de diciembre de 2026 (respaldado por investigación empírica en `.scratch/research/PUNTOS_CIEGOS_OBRA_CHILE.md`)
+> **Actualización:** 19 de diciembre de 2026 · Fundamentación de mercado y evidencia: [FUNDAMENTACION_PROBLEMA.md](FUNDAMENTACION_PROBLEMA.md)
 
 ---
 
@@ -11,7 +11,7 @@
 
 En la primera versión (cámaras CCTV + drones para seguridad), detectamos junto al mentoring un supuesto frágil: muchas cámaras de obra son perimetrales mirando hacia afuera o de baja resolución para visión computacional continua.
 
-El pivote **Águila 2.0** elimina toda fricción de hardware: usa el único dispositivo que ya está en el **100% de las faenas** —el celular del inspector— y se enfoca en el **eslabón roto** entre terreno, calidad, Estados de Pago y recontratación de subcontratistas.
+El pivote **Águila 2.0** elimina toda fricción de hardware: usa un dispositivo habitual en terreno —el celular del inspector— y se enfoca en el **eslabón roto** entre terreno, calidad, Estados de Pago y recontratación de subcontratistas.
 
 ### 1.1 Alcance acotado (18-12-2026)
 
@@ -22,23 +22,33 @@ La versión completa quedó demasiado grande para demostrarse bien en el hackath
 
 ---
 
-## 2. Evidencia Empírica de la Obra Chilena (Datos Verificados)
+## 2. Problema, segmento y evidencia
 
-| Dimensión | Dato Verificado | Fuente |
-| :--- | :--- | :--- |
-| **Retrabajos en terminaciones** | **22% de las partidas controladas** en terminaciones en edificación en altura requieren retrabajo (vs. ~10% en obra gruesa). En proyectos medidos, ~13% incurrió en sobrecostos directos de **5% a 10%** del presupuesto; en Chile el retrabajo suele quedar como **“costo oculto”**. | Matrix Consulting / CChC + CNP (2020), Construye2025 |
-| **Postventa en proyectos inmobiliarios** | **90%–91%** de los proyectos presentan fallas críticas en los primeros 3 años; **80%–82%** de los requerimientos explotan en los **primeros 12 meses** y **60%** en departamentos requiere reparación física. Top 5 partidas: (1) pisos/cerámicas, (2) puertas de abatir, (3) ventanas/sellos, (4) muros/tabiquería/pintura, (5) cielos falsos. | PlanOK Chile (2025–2026), Construye2025 |
-| **Subcontratación en especialidades** | Promedio **36%** en edificación en Chile (vs. 69% OCDE), subiendo a **50%–70%** en terminaciones e instalaciones. | Matrix Consulting / CChC / CNP (2020) |
-| **Rotación laboral (amnesia entre obras)** | **~50% de rotación laboral anual** en construcción en Chile (vs. 30%–35% promedio nacional), borrando la memoria institucional entre obras sobre qué subcontratistas fallan. | INE / registros sectoriales |
-| **Brecha digital en terreno** | **33%–41%** de constructoras chilenas (y **~68%** en PyMEs) son principiantes digitales. **85%** planifica en Excel y **76%** gestiona costos en hojas de cálculo; subterráneos sin señal exigen operación *offline-first*. | CChC / CDT / BID / Matrix Consulting (2020) |
-| **Marco legal — Art. 18 LGUC** | Ley Nº 20.016 fija responsabilidad estricta: **3 años** terminaciones (desde inscripción CBR), **5 años** instalaciones/elementos constructivos (desde Recepción DOM) y **10 años** estructura (desde DOM), con **derecho a repetir** contra subcontratistas. | BCN / Leyes de Chile |
-| **Estándar técnico — Manual CDT** | **Manual de Tolerancias para Edificaciones, 3ª Edición (mayo 2018, Doc. Técnico Nº 42)**: **tolerancia 0** para cerámicas sopladas/con oquedad; criterios estrictos para sellos, pinturas y alineamientos. | CDT / CChC |
+**Problema central:** la gestión tardía y poco trazable de las observaciones de terminaciones dificulta al jefe de obra coordinar y verificar correcciones antes de entregar departamentos, con riesgo de retrabajo, atrasos y postventa.
 
-*(Referencia adicional de `origin/main` en [FUNDAMENTACION_PROBLEMA.md](FUNDAMENTACION_PROBLEMA.md): en EE. UU. el 48% de los retrabajos se atribuye a mala comunicación e información deficiente, PlanGrid/FMI 2018. Nota de rigor: no existe encuesta pública 2024–2026 con un % único de “costo directo perdido en no-calidad” ni de “% exacto de obras que usan WhatsApp” o “malos subcontratistas recontratados”.)*
+**Segmento inicial:** constructoras medianas dedicadas a edificación residencial en altura en Chile, que subcontratan terminaciones y tienen inspector de calidad más encargado de obra. El tamaño mediano es una hipótesis comercial, no una afirmación de que sea el tramo con más defectos.
+
+| Evidencia | Resultado | Fuente |
+|---|---|---|
+| Universo tributario de referencia | 494 empresas medianas; ventas agregadas 24,8 millones UF; 31.819 trabajadores dependientes informados. | [SII, actividad 410010, año comercial 2025, octubre 2026](https://www.sii.cl/sobre_el_sii/estadisticas_de_empresas.html) · [tabla descargable](https://www.sii.cl/sobre_el_sii/empresas/PUB_TRAM5_ACT.xlsb). |
+| Actividad inmobiliaria | 45.400 viviendas vendidas durante 2025; 92.176 departamentos nuevos en oferta en 1T 2026. | [CChC Memoria 2025–2026, p. 25](https://contenido-api.cchc.cl/api/portal/files/documents/transparencia/informacion-consolidada/memoria-CChC-2025-2026.pdf#page=25) · [Informe Nacional Inmobiliario 1T 2026, p. 6](https://contenido-api.cchc.cl/api/portal/files/centro-de-informacion/informe-ventas-inmobiliarias/d3d8069b-2325-40c9-8663-61ecd5818243/informe-nacional-inmobiliario-ini-1er-trimestre-2026.pdf#page=6). |
+| Postventa | 82,06% de requerimientos de departamentos ocurre en el primer año; fase de inspección 28–33 días frente a 11 días de ejecución. | [PlanOK Q1 2026](https://www.planok.com/blog/reporte-de-industria-de-postventa-inmobiliaria-q1-2026). Muestra de proveedor y fase posterior a entrega. |
+| Caso económico | $58,4 millones de pérdidas por subcontratos, 9,03% de la pérdida total de un proyecto estudiado, no del presupuesto. | [USM 2024, p. 39](https://repositorio.usm.cl/server/api/core/bitstreams/23ad1a98-7978-4f49-87f2-2d07e71f6ebe/content#page=39). |
+| Antecedente histórico de calidad | 21,7% de actividades controladas de terminaciones con observaciones; 14,8 puntos porcentuales sin solución registrada. | [Matrix/CChC 2020, lámina 10](https://old.cchc.cl/assets/landings/2020/informe-productividad/pdf/MatrixConsulting-Presentacion-CCHC-Viernes.pdf#page=10). No estimación actual ni prueba de falta de reparación física. |
+
+**Roles:** inspector = usuario primario; jefe/encargado de obra = usuario gestor y principal afectado operativo; constructora = afectado económico; gerencia de construcción/operaciones = comprador; propietario = beneficiario final. Los 494 RUT no son el SAM efectivo: faltan altura, proyectos activos, subcontratos y necesidad de compra. Ventas de constructoras no son ventas potenciales de software.
+
+**KPI principal:** porcentaje de observaciones cerradas y verificadas antes de la entrega. Secundarios: tiempos de derivación/cierre y trazabilidad. Cierre y liberación dependen del profesional responsable.
+
+Marco legal: [Art. 18 LGUC / BCN](https://www.bcn.cl/portal/leyfacil/recurso/calidad-de-la-construccion), primer vendedor responsable frente al comprador; plazo de terminaciones de tres años desde la inscripción. Las reglas de pagos y las responsabilidades entre empresas dependen de contrato y ley; no se promete retención automática.
+
+Ver metodología, fuentes, preguntas al mentor y supuestos en [FUNDAMENTACION_PROBLEMA.md](FUNDAMENTACION_PROBLEMA.md). No afirmar que 22% requiere retrabajo, ni 2–5% de costo directo en postventa; no hay respaldo suficiente. Las deficiencias de registros, avisos y atribución son hipótesis de terreno por validar.
 
 ---
 
 ## 3. Posicionamiento Competitivo Honesto (Complementario, No Reemplazo)
+
+**Hipótesis de posicionamiento competitivo (capacidades y precios de terceros pendientes de verificación actualizada):**
 
 **Águila 2.0 NO busca reemplazar a iConstruye, Calidad Cloud ni Foco en Obra.** Se posiciona como la **capa inteligente de terreno *offline-first* que alimenta a iConstruye / ERP**:
 
@@ -58,8 +68,8 @@ La versión completa quedó demasiado grande para demostrarse bien en el hackath
 - **Dolor en 3 fugas (no solo “WhatsApp y Excel”):**
   1. **Inspección desigual en terreno:** detectar una falla depende del ojo, experiencia y rotación del inspector; llenar formularios en terreno genera alta fricción.
   2. **Calidad desconectada de la cláusula contractual:** los defectos no se atan automáticamente a la cláusula incumplida antes de liberar la unidad.
-  3. **Amnesia entre obras (~50% rotación anual INE):** sin evidencia auditable consolidada, Compras decide recontrataciones con evaluaciones subjetivas de fin de obra.
-- **Cliente Objetivo (ICP):** Constructoras medianas/grandes e inmobiliarias en Chile en etapa de terminaciones y entrega (Comprador: Gerencia de Operaciones/Construcción/Calidad; Usuario primario: Jefe de Calidad, ITO, Inspector; Usuario secundario: Subcontratistas).
+  3. **Pérdida de historial entre obras (hipótesis):** sin evidencia auditable consolidada, Compras decide recontrataciones con evaluaciones subjetivas de fin de obra.
+- **Cliente Objetivo (ICP):** constructoras medianas de edificación residencial en altura en terminaciones y preentrega. Usuario primario: inspector de calidad; usuario gestor y principal afectado operativo: jefe/encargado de obra; comprador: gerencia de construcción/operaciones; subcontratistas: responsables de corrección.
 - **Separación legal y tributaria en Estados de Pago (crítico en Chile):**
   - La retención sugerida por Águila 2.0 corresponde exclusivamente a la **retención de garantía técnica contractual (5%–10%) y descuentos/multas por calidad**.
   - **No se confunde ni duplica** con la **retención laboral de la Ley Nº 20.123** (certificados **F30 / F30-1** de la Dirección del Trabajo).
@@ -85,23 +95,19 @@ La versión completa quedó demasiado grande para demostrarse bien en el hackath
 
 ### Problema
 ```text
-En la etapa de terminaciones en Chile, el problema no es solo detectar fallas: es cerrar y recordar. El 22% de las partidas controladas en terminaciones requiere retrabajo (Matrix/CChC 2020), donde la subcontratación alcanza 50%-70%. Esos defectos quedan en WhatsApp y planillas por proyecto, sin responsable, plazo ni evidencia de reparación, y explotan tras la entrega: el 90%-91% de los proyectos inmobiliarios registra fallas críticas en 3 años y el 80%-82% de los reclamos ocurre en los primeros 12 meses (PlanOK Chile).
+Las constructoras medianas de edificación residencial en altura enfrentan dificultades para coordinar y verificar el cierre de observaciones de terminaciones antes de la entrega. Registros dispersos, avisos manuales y evidencia incompleta (hipótesis por validar en terreno) dificultan al jefe de obra conocer y gestionar pendientes, elevando el riesgo de retrabajo, atraso y postventa.
 
-Existen 3 fugas abiertas incluso frente a apps como Calidad Cloud, Foco en Obra o iConstruye: (1) inspección desigual y lenta en terreno (33%-41% principiantes digitales; 85% usa Excel en planificación); (2) calidad desconectada de la cláusula específica antes de pagar; y (3) amnesia entre obras agravada por ~50% de rotación anual (INE), que debilita licitaciones y el derecho a repetir bajo el Art. 18 LGUC (3 años terminaciones, 5 instalaciones, 10 estructura). Afecta a Gerencias de Construcción, Jefes de Calidad, ITO, Postventa y Compras.
+En Chile existen 494 empresas medianas clasificadas en construcción de edificios residenciales, con 24,8 millones UF en ventas de 2025 (SII, octubre 2026). Es el universo tributario de referencia, no el número de clientes confirmados. PlanOK Q1 2026 informa que 82,06% de los requerimientos en departamentos ocurre durante el primer año, y que en postventa la fase de inspección promedia 28–33 días frente a 11 días de ejecución. Inspector y jefe de obra son los usuarios; la constructora es el afectado económico y cliente.
 ```
 
 ### Solución
 ```text
-Águila no reemplaza a iConstruye, Calidad Cloud ni Foco en Obra: es la capa inteligente de terreno offline-first que los alimenta desde el celular del inspector, sin cámaras nuevas ni servidor en obra.
+Águila asiste al inspector desde el celular: guía controles de calidad, recopila evidencia fotográfica y complementaria, estructura las observaciones y propone su derivación al responsable de la partida cuando la configuración lo permite. El encargado de obra revisa y gestiona pendientes; la reparación queda respaldada y el cierre exige validación humana. Así buscamos elevar el porcentaje de hallazgos cerrados con evidencia antes de entrega.
 
-1. Copiloto guiado en terreno (offline-first): basado en el Manual de Tolerancias CDT/CChC (3a ed. 2018, tolerancia 0 en cerámica soplada), dicta acciones físicas por voz y pantalla (golpear cerámicas y analizar 3s de audio con FFT liviano on-device, fotografiar sellos húmedos con control automático de nitidez/brillo, y guiar la prueba física del diferencial del tablero). Funciona sin señal en pisos altos o subterráneos.
-
-2. Cruce contractual y retención técnica: asigna el hallazgo al subcontratista según partida, cita la cláusula exacta incumplida, bloquea la entrega si es crítica, exige foto antes/después y sugiere la retención técnica contractual (5%-10% sobre el flujo líquido, separada del F30-1 Ley 20.123 y sin rebajar base IVA según SII) exportable a iConstruye/ERP.
-
-3. Scorecard de Recontratación con Certeza (N): reemplaza evaluaciones subjetivas de fin de obra por un puntaje auditable (FTR, SLA y reincidencia) con certeza BAJA/MEDIA/ALTA según muestra N. En Fase 2 suma drones (DAN 151) para avance de obra gruesa y fachadas.
+El piloto se limita a un flujo real de terminaciones en un baño. La operación sin señal requiere precarga y sincronización posterior. Una foto o señal acústica no certifica cumplimiento por sí sola. Retenciones, integraciones ERP, VLM ampliado e índice de recontratación son funcionalidades futuras o experimentales; no representan resultados verificados del piloto.
 ```
 
-### Avance actual
+### Avance histórico registrado el viernes 18 (consultar README para estado vigente)
 ```text
 Qué tenemos hecho (viernes 18 — publicado en github.com/hack-cchc-2026/1x100):
 - Pivote validado con mentoring hacia 0% fricción de hardware (100% operable desde celular gama media-baja) e investigación empírica chilena (CChC/CDT/Matrix/PlanOK/INE/LGUC Art. 18) con análisis honesto de incumbentes (Calidad Cloud, Foco en Obra, iConstruye).

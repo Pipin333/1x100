@@ -1,43 +1,48 @@
-# Águila — El problema, versión pitch
+# Águila — Mercado y problema, versión pitch
 
-> Una página para decir en voz alta en 60–90 segundos. El detalle, las fuentes y los supuestos están en [FUNDAMENTACION_PROBLEMA.md](FUNDAMENTACION_PROBLEMA.md).
+> Equipo 1X100 · Hack CChC 2026 · 19 diciembre 2026. Guion 60–90 segundos. Fuentes y método: [FUNDAMENTACION_PROBLEMA.md](FUNDAMENTACION_PROBLEMA.md).
 
----
+## Segmento y problema
 
-## El problema en una frase
+**Constructoras medianas dedicadas a edificación residencial en altura, en terminaciones y preentrega de departamentos.** El inspector registra; el jefe de obra coordina y es el principal afectado operativo; la constructora es el cliente y afectado económico.
 
-**En la etapa de terminaciones, los defectos se detectan pero no se cierran: el hallazgo vive en una foto de WhatsApp, nadie sabe quién lo debe reparar ni si se reparó, y la constructora vuelve a contratar al mismo subcontratista sin evidencia.**
+**Problema:** cuando los registros, las asignaciones y los cierres de observaciones están dispersos, el jefe de obra pierde visibilidad de qué defectos están pendientes, quién debe corregirlos y si fueron resueltos antes de entregar.
 
-## Guion (≈ 75 segundos)
+## Guion (≈ 75–90 segundos)
 
-> Un inspector recorre un departamento antes de la entrega. Golpea una cerámica junto a la tina y suena hueca. Saca una foto y la manda al grupo de WhatsApp de la obra.
+> Imaginen a un inspector que recorre un departamento antes de entregarlo. Detecta una cerámica con sonido hueco. Registra el defecto, pero todavía debe identificar al responsable, avisarle y comprobar la reparación. Para el jefe de obra, la dificultad es saber qué queda pendiente antes de liberar cada unidad.
 >
-> Desde ahí, ese defecto empieza a perderse. Hay que averiguar qué subcontratista instaló esa cerámica, qué dice su contrato, avisarle, esperar, y volver a revisar. Si nadie lo sigue, el departamento se entrega igual, y el defecto vuelve meses después como un reclamo de postventa. Y como nunca quedó registrado, en la próxima obra se contrata al mismo subcontratista.
+> En Chile hay **494 empresas medianas** clasificadas en construcción de edificios residenciales, que registraron **24,8 millones de UF en ventas durante 2025**, según el SII. Ese es nuestro universo de referencia.
 >
-> No es un problema de detectar: es un problema de **cerrar y recordar**. En Estados Unidos, el 48 % de los retrabajos se atribuye a mala comunicación y a información deficiente del proyecto. En Chile, la CChC identifica la falta de datos de obra estructurados como una de las barreras para mejorar la productividad.
+> El informe de PlanOK del primer trimestre de 2026 revela que **82% de los requerimientos de departamentos se concentra en el primer año** de postventa. Allí la fase de inspección toma, en promedio, de 28 a 33 días, frente a 11 días de ejecución de la reparación.
 >
-> **Águila** convierte cada hallazgo en una tarea con responsable, plazo y cierre verificado con foto antes y después, desde el celular que el inspector ya tiene. Y con ese historial, responde la pregunta que hoy nadie puede contestar con datos: **¿vuelvo a contratar a este subcontratista?**
+> Queremos intervenir antes de la entrega. **Águila**, desde el celular, guía al inspector, estructura el hallazgo y permite al jefe de obra gestionar su resolución. Cada cierre conserva evidencia y requiere validación humana.
+>
+> Nuestro objetivo: que ninguna observación registrada se pierda y que cada corrección pueda verificarse a tiempo.
 
-## Tres datos que respaldan el dolor
+## Cifras para una diapositiva de respaldo
 
-| Dato | Fuente | Cómo decirlo |
+| Cifra | Qué significa | Fuente |
 |---|---|---|
-| 48 % de los retrabajos se atribuye a mala comunicación (26 %) e información deficiente (22 %). | PlanGrid y FMI, *Construction Disconnected* (2018), EE. UU. | "Evidencia internacional", no una cifra chilena. |
-| La CChC detectó problemas de disponibilidad y calidad de los datos de obra, y la necesidad de capturarlos y estructurarlos. | CChC y Matrix Consulting, Estudio de productividad (2020), p. 17. | Respalda la falta de registro, no un monto. |
-| La construcción chilena tiene una brecha de productividad de 49 puntos frente a países referentes de la OCDE (2000–2018), con oportunidades en coordinación y supervisión. | Comisión Nacional de Productividad (2020). | Contexto sectorial, no causa directa. |
+| 494; 24,8 millones UF | Empresas medianas y ventas agregadas en actividad residencial 410010 (2025), no mercado de software. | [SII, octubre 2026](https://www.sii.cl/sobre_el_sii/estadisticas_de_empresas.html), [tabla XLSB](https://www.sii.cl/sobre_el_sii/empresas/PUB_TRAM5_ACT.xlsb). |
+| 82,06%; 28–33 vs. 11 días | Requerimientos en primer año y tiempos de fase de inspección/ejecución en postventa; muestra y resumen de proveedor. | [PlanOK, Q1 2026](https://www.planok.com/blog/reporte-de-industria-de-postventa-inmobiliaria-q1-2026). |
+| 92.176 | Departamentos nuevos ofertados en 1T 2026; no unidades por inspeccionar ni atribuibles al segmento mediano. | [CChC, INI 1T 2026, p. 6](https://contenido-api.cchc.cl/api/portal/files/centro-de-informacion/informe-ventas-inmobiliarias/d3d8069b-2325-40c9-8663-61ecd5818243/informe-nacional-inmobiliario-ini-1er-trimestre-2026.pdf#page=6). |
+| $58,4 millones | Pérdidas asociadas a subcontratos en un caso de estudio, no ahorro potencial del software ni media nacional. | [USM 2024, p. 39](https://repositorio.usm.cl/server/api/core/bitstreams/23ad1a98-7978-4f49-87f2-2d07e71f6ebe/content#page=39). |
 
-Enlaces en [FUNDAMENTACION_PROBLEMA.md §3](FUNDAMENTACION_PROBLEMA.md#3-evidencia).
+Como respaldo histórico, CChC/Matrix (2020) registró 21,7% de actividades de terminaciones con observaciones y 14,8 puntos sin resolución reportada. No decir "22% requiere retrabajo" ni dar esta cifra como actual. [Lámina 10](https://old.cchc.cl/assets/landings/2020/informe-productividad/pdf/MatrixConsulting-Presentacion-CCHC-Viernes.pdf#page=10).
 
-**No decir** en el pitch que la postventa cuesta "entre 2 % y 5 % del costo directo" mientras no tengamos una fuente; hoy es una estimación del equipo (ver §3.3 del documento detallado).
+## Demo y piloto del lunes
 
-## Lo que mostramos en la demo (un solo flujo)
+1. Inspector captura un hallazgo y evidencia en el baño.
+2. Águila guía el control y genera un registro estructurado.
+3. Encargado revisa bandeja y gestiona responsable/plazo; mostrar solo capacidades efectivamente probadas.
+4. Se incorpora evidencia de reparación; el inspector verifica cuando corresponda y valida humanamente el cierre.
+5. Tablero muestra el estado y tiempos. No simular una notificación como enviada; no mostrar una foto como certificación por sí sola.
 
-1. El inspector registra un hallazgo en el baño (foto + golpe a la cerámica).
-2. Águila lo asigna al subcontratista de esa partida y cita la cláusula de su contrato.
-3. La unidad queda bloqueada para entrega y el subcontratista recibe el aviso con plazo.
-4. El subcontratista sube la foto de reparación; el inspector valida el cierre.
-5. El tablero muestra tiempos de cierre y el índice de recontratación del subcontratista.
+**KPI principal:** observaciones cerradas con validación humana antes de la entrega / observaciones detectadas antes de dicha entrega. Medir línea base, tiempos y trazabilidad en el piloto propuesto de cinco baños.
 
-## Frase de cierre
+**No prometer:** reducción porcentual de costos, 494 compradores confirmados, certificación normativa automática o retenciones automáticas. El piloto requiere acceso autenticado, protocolos/contratos de la obra, responsables y consentimiento del equipo. Los datos de demo son ficticios.
 
-> **Hoy los defectos se detectan. Con Águila, además se cierran, se pagan contra evidencia y se recuerdan en la próxima licitación.**
+## Cierre
+
+> **Águila: de un hallazgo detectado a una corrección verificada, antes de entregar.**
