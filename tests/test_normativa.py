@@ -1,0 +1,144 @@
+"""Catálogo normativo OGUC: solo lectura, borradores solo en demo ficticia."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from aguila.backend.normativa import (
+    AVISO_DEMO,
+    SQL_REGLAS_BORRADOR_DEMO,
+    SQL_REGLAS_OPERATIVAS,
+    NormativaSettings,
+    build_normativa_router,
+    consultar_reglas,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MIGRACION = REPO_ROOT / "supabase/migrations/20261219015400_normativa_oguc_borrador.sql"
+
+
+class _FakeCursor:
+    def __init__(self, log: list, filas: list[tuple]) -> None:
+        self._log, self._filas = log, filas
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        self._log.append((sql, params))
+
+    def fetchall(self):
+        return self._filas
+
+
+class _FakeConn:
+    def __init__(self, filas: list[tuple] | None = None) -> None:
+        self.log: list = []
+        self.closed = False
+        self._filas = filas or []
+
+    def cursor(self):
+        return _FakeCursor(self.log, self._filas)
+
+    def close(self):
+        self.closed = True
+
+
+def _fila(id_: str = "OGUC-A15", objeto: str = "lavamanos") -> tuple:
+    return (id_, 1, "OGUC-2026-10-02", "4.1.7", "accesibilidad", objeto, "mixta", "a", "r", "e")
+
+
+def test_migracion_no_valida_reglas():
+    sql = MIGRACION.read_text(encoding="utf-8")
+    assert not re.search(r"UPDATE\s+normativa\.reglas", sql, re.IGNORECASE)
+    insert = sql.split("INSERT INTO normativa.reglas", 1)[1].split("ON CONFLICT", 1)[0]
+    assert "'validada'" not in insert
+    assert "WHERE estado = 'validada'" in sql
+
+
+def test_modo_operativo_usa_solo_vista_validada_y_parametros():
+    conn = _FakeConn([_fila()])
+    out = consultar_reglas(conn, ["lavamanos"], "operativa")
+    sql, params = conn.log[0]
+    assert sql == SQL_REGLAS_OPERATIVAS
+    assert "normativa.reglas_operativas" in sql and "%s" in sql
+    assert "lavamanos" not in sql
+    assert params == (["lavamanos"],)
+    assert out["ficticia"] is False and out["aviso"] is None
+
+
+def test_modo_demo_marca_ficticia():
+    conn = _FakeConn([_fila()])
+    out = consultar_reglas(conn, ["lavamanos"], "demo")
+    assert conn.log[0][0] == SQL_REGLAS_BORRADOR_DEMO
+    assert out["ficticia"] is True and out["aviso"] == AVISO_DEMO
+    assert out["reglas"][0]["estado"] == "borrador"
+
+
+def test_sql_sin_escritura():
+    for sql in (SQL_REGLAS_OPERATIVAS, SQL_REGLAS_BORRADOR_DEMO):
+        assert sql.lstrip().upper().startswith("SELECT")
+        assert not re.search(r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE)\b", sql, re.I)
+
+
+def _cliente(settings: NormativaSettings) -> TestClient:
+    app = FastAPI()
+    app.include_router(build_normativa_router(settings))
+    return TestClient(app)
+
+
+def test_endpoint_sin_dsn_responde_503():
+    r = _cliente(NormativaSettings(dsn=None)).get("/api/v1/normativa/reglas?objeto=lavamanos")
+    assert r.status_code == 503
+
+
+def test_endpoint_rechaza_objeto_invalido_sin_tocar_bd():
+    conns: list[_FakeConn] = []
+    cfg = NormativaSettings(dsn="x", connect=lambda _d: conns.append(_FakeConn()) or conns[-1])
+    r = _cliente(cfg).get("/api/v1/normativa/reglas", params={"objeto": "x'; DROP TABLE t;--"})
+    assert r.status_code == 422 and conns == []
+
+
+def test_endpoint_demo_cierra_conexion():
+    conn = _FakeConn([_fila()])
+    cfg = NormativaSettings(dsn="x", modo="demo", connect=lambda _d: conn)
+    r = _cliente(cfg).get("/api/v1/normativa/reglas", params={"objeto": ["lavamanos", "inodoro"]})
+    assert r.status_code == 200
+    assert r.json()["ficticia"] is True
+    assert conn.closed
+
+
+def test_endpoint_no_expone_escritura():
+    router = build_normativa_router(NormativaSettings())
+    metodos = {m for ruta in router.routes for m in getattr(ruta, "methods", set())}
+    assert metodos == {"GET"}
+
+
+@pytest.mark.skipif(
+    not os.getenv("AGUILA_NORMATIVA_TEST_DSN"),
+    reason="Requiere Postgres con la migración aplicada (AGUILA_NORMATIVA_TEST_DSN).",
+)
+def test_integracion_postgres():
+    from aguila.backend.normativa import _connect_read_only
+
+    conn = _connect_read_only(os.environ["AGUILA_NORMATIVA_TEST_DSN"])
+    try:
+        demo = consultar_reglas(conn, ["bano_accesible", "lavamanos", "inodoro"], "demo")
+        assert {r["id"] for r in demo["reglas"]} >= {"OGUC-A13", "OGUC-A15", "OGUC-A17"}
+        operativa = consultar_reglas(conn, ["bano_accesible"], "operativa")
+        assert operativa["reglas"] == []  # nada validado todavía
+        with pytest.raises(Exception):
+            with conn.cursor() as cur:
+                cur.execute("UPDATE normativa.reglas SET estado = 'retirada'")
+    finally:
+        conn.rollback()
+        conn.close()
