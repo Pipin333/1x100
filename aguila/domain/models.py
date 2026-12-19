@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -277,6 +277,8 @@ class ObservationRecord(BaseModel):
     reviewed_by: str | None = None
     reviewed_at: str | None = None
     review_decision_note: str = ""
+    # Plan de solución elegido por una persona (ver aguila/domain/remediation.py).
+    remediation_decision: dict[str, Any] | None = None
 
 
 class ControlInstance(BaseModel):

@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 from aguila.backend.access import install_access
 
 from aguila.backend.agent import ConversationalAgentService
+from aguila.backend.remediation_agent import RemediationAgentService
 from aguila.backend.notifier import (
     NotificationChannel,
     OutboxDispatcher,
@@ -43,6 +44,11 @@ from aguila.backend.storage import AguilaV2Storage
 from aguila.domain.acoustic import analyze_ceramic_tap_wav
 from aguila.domain.analyzer import DeterministicOfflineAnalyzer, VlmAnalyzer
 from aguila.domain.evidence import EvidenceVault, evaluate_photo_quality
+from aguila.domain.remediation import (
+    RemediationDecision,
+    RemediationPlanner,
+    load_playbooks,
+)
 from aguila.domain.loaders import (
     find_step,
     load_inspection_protocols,
@@ -90,6 +96,7 @@ class AppSettings:
     evidence_dir: Path = Path("data/evidence")
     protocols_path: Path = Path("config/inspection_protocols.yaml")
     contracts_path: Path = Path("config/subcontractor_contracts.yaml")
+    playbooks_path: Path = Path("config/remediation_playbooks.yaml")
     seed_fixture_path: Path = Path("data/fixtures/seed_inspections.json")
     frontend_dist_dir: Path = Path("frontend/dist")
     offline_mode: bool = True
@@ -111,6 +118,9 @@ class AppSettings:
             ),
             contracts_path=Path(
                 os.getenv("AGUILA_CONTRACTS_PATH", "config/subcontractor_contracts.yaml")
+            ),
+            playbooks_path=Path(
+                os.getenv("AGUILA_PLAYBOOKS_PATH", "config/remediation_playbooks.yaml")
             ),
             seed_fixture_path=Path(
                 os.getenv("AGUILA_SEED_FIXTURE_PATH", "data/fixtures/seed_inspections.json")
@@ -163,6 +173,16 @@ class CreateReportRequest(BaseModel):
     op_id: str | None = Field(default=None, min_length=1, max_length=160)
     allow_partial: bool = True
     actor_id: str = Field(default="inspector_terreno", min_length=1)
+
+
+class RemediationChoiceRequest(BaseModel):
+    """Elección humana de una solución propuesta por el agente."""
+
+    option_id: str = Field(min_length=1, max_length=80)
+    actor_id: str = Field(min_length=1, max_length=120)
+    actor_role: str = Field(min_length=1, max_length=40)
+    rationale: str = Field(default="", max_length=500)
+    start_at: datetime | None = None
 
 
 class ReceptionReportRequest(BaseModel):
@@ -221,6 +241,14 @@ def create_app(
     scorer = SubcontractorReliabilityScorer()
     normative_catalog = NormativeCatalog.from_migrations_dir(Path("supabase/migrations"))
     agent_service = ConversationalAgentService(catalog=normative_catalog)
+    remediation_service = RemediationAgentService(
+        RemediationPlanner(
+            load_playbooks(cfg.playbooks_path),
+            # Demo: fines de semana cuentan como día hábil. Despliegue real: jornada del YAML.
+            demo_dias_habiles=cfg.development
+            and os.getenv("AGUILA_DEMO_DIAS_HABILES", "true").lower() == "true",
+        )
+    )
     hub = _WebSocketHub()
 
     app = FastAPI(title="Águila 2.0 API Core (Rev. 3)", version="2.1.0")
@@ -1184,6 +1212,75 @@ def create_app(
             "unit_handover_status": handover,
             "observation": updated.model_dump(),
         }
+
+    # --- Agente de soluciones y planificación (humano en el ciclo) ---
+
+    def _remediation_context(observation_id: str) -> tuple[ObservationRecord, Any]:
+        obs = storage.get_observation(observation_id)
+        if obs is None:
+            raise HTTPException(status_code=404, detail="Observación no encontrada.")
+        step = find_step(protocols, obs.room_code, obs.step_code) if protocols else None
+        return obs, step
+
+    @app.get("/api/v1/observations/{observation_id}/remediation/options")
+    async def get_remediation_options(
+        observation_id: str, start_at: datetime | None = Query(default=None)
+    ) -> dict[str, Any]:
+        """Propone 2-3 soluciones. No decide: una persona autorizada debe elegir."""
+        obs, step = _remediation_context(observation_id)
+        proposal = await remediation_service.propose(
+            obs, step, start_at or datetime.now(timezone.utc)
+        )
+        return {
+            "proposal": proposal.model_dump(),
+            "decision": obs.remediation_decision,
+        }
+
+    @app.post("/api/v1/observations/{observation_id}/remediation/plan")
+    async def choose_remediation_option(
+        request: Request,
+        observation_id: str,
+        payload: RemediationChoiceRequest,
+        x_actor_role: str | None = Depends(trusted_role),
+    ) -> dict[str, Any]:
+        """Registra la opción que eligió una persona y devuelve recursos, presupuesto y plazos."""
+        if not cfg.development:
+            payload.actor_id = request.state.account["actor_id"]
+            payload.actor_role = request.state.account["role"]
+        if payload.actor_role not in AUTHORIZED_REVIEW_ROLES or (
+            x_actor_role is not None and x_actor_role not in AUTHORIZED_REVIEW_ROLES
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Solo QUALITY_LEAD o SITE_MANAGER pueden elegir la solución de un hallazgo.",
+            )
+        obs, step = _remediation_context(observation_id)
+        try:
+            plan, engine = await remediation_service.plan(
+                obs, step, payload.option_id, payload.start_at or datetime.now(timezone.utc)
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=422, detail="Opción de solución no válida.") from exc
+        decision = RemediationDecision(
+            option_id=payload.option_id,
+            chosen_by=payload.actor_id,
+            chosen_role=payload.actor_role,
+            chosen_at=datetime.now(timezone.utc).isoformat(),
+            rationale=payload.rationale,
+            engine=engine,  # type: ignore[arg-type]
+            plan=plan,
+        )
+        updated = storage.record_remediation_decision(observation_id, decision.model_dump())
+        assert updated is not None
+        await hub.broadcast({"type": "observation.updated", "observation": updated.model_dump()})
+        return {"decision": decision.model_dump(), "observation": updated.model_dump()}
+
+    @app.get("/api/v1/observations/{observation_id}/remediation/plan")
+    async def get_remediation_plan(observation_id: str) -> dict[str, Any]:
+        obs, _ = _remediation_context(observation_id)
+        if not obs.remediation_decision:
+            raise HTTPException(status_code=404, detail="Aún no se elige una solución.")
+        return {"decision": obs.remediation_decision}
 
     @app.get("/api/v1/evidence/{file_id}.{ext}")
     async def get_evidence(file_id: str, ext: str) -> FileResponse:

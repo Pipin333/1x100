@@ -29,6 +29,7 @@ import type {
   ReportVersion,
   SiteAssignment,
 } from "../types";
+import { RemediationPanel } from "./RemediationPanel";
 
 type ManagerSubTab = "hallazgos" | "informes" | "desempeno";
 
@@ -233,6 +234,13 @@ export function ManagerWorkspace({
                       {obs.contract_code} · Cláusula {obs.clause_ref}
                     </div>
                   )}
+
+                  <RemediationPanel
+                    observationId={obs.observation_id}
+                    online={online}
+                    actorName={assignment?.manager_name ?? "Encargado Obra"}
+                    existingDecision={obs.remediation_decision}
+                  />
 
                   <div className="compare-grid">
                     <div className="compare-slot">

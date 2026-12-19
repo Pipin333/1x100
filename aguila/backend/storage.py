@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 
 if TYPE_CHECKING:
     from aguila.backend.postgres import PostgresConnection
@@ -881,6 +881,25 @@ class AguilaV2Storage:
                 (new_status, closed_at, updated.model_dump_json(), observation_id),
             )
             self._recompute_unit_status(conn, updated.unit_id)
+            return updated
+
+    def record_remediation_decision(
+        self, observation_id: str, decision: dict[str, Any]
+    ) -> ObservationRecord | None:
+        """Guarda la opción elegida por una persona y su plan. No cambia el estado."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM observations WHERE observation_id = ?",
+                (observation_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            rec = ObservationRecord.model_validate_json(row["payload_json"])
+            updated = rec.model_copy(update={"remediation_decision": decision})
+            conn.execute(
+                "UPDATE observations SET payload_json = ? WHERE observation_id = ?",
+                (updated.model_dump_json(), observation_id),
+            )
             return updated
 
     def list_pending_outbox(self) -> list[OutboxItem]:
