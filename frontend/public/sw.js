@@ -1,4 +1,4 @@
-const CACHE_NAME = "aguila-shell-v16";
+const CACHE_NAME = "aguila-shell-v17";
 const SHELL_URLS = [
   "/",
   "/app",
@@ -101,3 +101,4 @@ self.addEventListener("fetch", (event) => {
       .catch(() => caches.match(request))
   );
 });
+

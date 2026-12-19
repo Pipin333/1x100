@@ -774,7 +774,7 @@ export function InspectorWorkspace({
                   } else if (allRequiredDone) {
                     proactive = {
                       kind: "ok",
-                      text: "Evidencia completa para este paso. Ya puedes marcar Conforme o registrar un Hallazgo.",
+                      text: "Evidencia capturada. Confirma la revisión personal y completa las mediciones aplicables antes de marcar Conforme.",
                     };
                   }
 
@@ -889,7 +889,7 @@ export function InspectorWorkspace({
                           </div>
                         )}
 
-                        {activeCtrl.required_evidence.includes("PHYSICAL_CONFIRM") && (
+                        {(activeCtrl.required_evidence.includes("PHYSICAL_CONFIRM") || activeCtrl.required_evidence.includes("PHOTO")) && (
                           <label
                             className={`capture-tile ${physicalConfirmed ? "done" : ""}`}
                             htmlFor="chk-physical-confirm"
@@ -910,12 +910,12 @@ export function InspectorWorkspace({
                             </span>
                             <span className="capture-tile-text">
                               <span className="capture-tile-title">
-                                Confirmo prueba física realizada
+                                Confirmo la revisión personal del control
                               </span>
                               <span className="capture-tile-sub">
                                 {physicalConfirmed
                                   ? "Confirmación lista para este paso."
-                                  : "Toca aquí después de realizar la prueba física."}
+                                  : "Toca aquí solo después de verificar el elemento, las pruebas y los criterios aplicables."}
                               </span>
                             </span>
                           </label>
