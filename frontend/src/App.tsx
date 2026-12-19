@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   enqueueOp,
   listOps,
@@ -52,6 +52,8 @@ export default function App() {
   const [tapCapture, setTapCapture] = useState<TapCaptureResult | null>(null);
   const [photoCheck, setPhotoCheck] = useState<ClientPhotoCheck | null>(null);
   const [recording, setRecording] = useState(false);
+  const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
+  const syncingRef = useRef(false);
 
   // Bandeja encargado y futuro
   const [inboxReports, setInboxReports] = useState<ReportVersion[]>([]);
@@ -103,78 +105,84 @@ export default function App() {
   }
 
   async function syncOutbox() {
+    if (syncingRef.current) return;
     if (!navigator.onLine) {
       setBanner({ kind: "warn", text: "Sigues sin señal. Las operaciones permanecen guardadas en el equipo." });
       return;
     }
-    const queue = await listOps();
-    let synced = 0;
-    for (const op of queue) {
-      if (op.sync_state === "CONFIRMED" || op.sync_state === "CONFLICT") continue;
-      await updateOpState(op.op_id, "SYNCING");
-      try {
-        if (op.kind === "CREATE_SESSION") {
-          const r = await fetch("/api/v1/sessions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(op.payload),
-          });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const snap = (await r.json()) as SessionSnapshot;
-          await saveLocalSession(snap);
-          setSession(snap);
-          await updateOpState(op.op_id, "CONFIRMED");
-          synced++;
-        } else if (op.kind === "EVALUATE_CONTROL" && op.instance_id) {
-          const fd = new FormData();
-          fd.append("op_id", op.op_id);
-          for (const [k, v] of Object.entries(op.payload)) {
-            if (typeof v === "string") fd.append(k, v);
-            else if (typeof v === "boolean") fd.append(k, v ? "true" : "false");
-          }
-          if (op.audio_blob) fd.append("audio", op.audio_blob, "tap.wav");
-          if (op.photo_blob) fd.append("photo", op.photo_blob, "evidence.jpg");
-          const r = await fetch(
-            `/api/v1/sessions/${op.session_id}/controls/${op.instance_id}/evaluate`,
-            { method: "POST", body: fd }
-          );
-          if (r.status === 409) {
-            await updateOpState(op.op_id, "CONFLICT", "Mismo ID con contenido distinto.");
-            continue;
-          }
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
-          if (resSnap.ok) {
-            const snap = (await resSnap.json()) as SessionSnapshot;
+    syncingRef.current = true;
+    try {
+      const queue = await listOps();
+      let synced = 0;
+      for (const op of queue) {
+        if (op.sync_state === "CONFIRMED" || op.sync_state === "CONFLICT") continue;
+        await updateOpState(op.op_id, "SYNCING");
+        try {
+          if (op.kind === "CREATE_SESSION") {
+            const r = await fetch("/api/v1/sessions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(op.payload),
+            });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const snap = (await r.json()) as SessionSnapshot;
             await saveLocalSession(snap);
             setSession(snap);
+            await updateOpState(op.op_id, "CONFIRMED");
+            synced++;
+          } else if (op.kind === "EVALUATE_CONTROL" && op.instance_id) {
+            const fd = new FormData();
+            fd.append("op_id", op.op_id);
+            for (const [k, v] of Object.entries(op.payload)) {
+              if (typeof v === "string") fd.append(k, v);
+              else if (typeof v === "boolean") fd.append(k, v ? "true" : "false");
+            }
+            if (op.audio_blob) fd.append("audio", op.audio_blob, "tap.wav");
+            if (op.photo_blob) fd.append("photo", op.photo_blob, "evidence.jpg");
+            const r = await fetch(
+              `/api/v1/sessions/${op.session_id}/controls/${op.instance_id}/evaluate`,
+              { method: "POST", body: fd }
+            );
+            if (r.status === 409) {
+              await updateOpState(op.op_id, "CONFLICT", "Mismo ID con contenido distinto.");
+              continue;
+            }
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
+            if (resSnap.ok) {
+              const snap = (await resSnap.json()) as SessionSnapshot;
+              await saveLocalSession(snap);
+              setSession(snap);
+            }
+            await updateOpState(op.op_id, "CONFIRMED");
+            synced++;
+          } else if (op.kind === "CREATE_REPORT") {
+            const r = await fetch(`/api/v1/sessions/${op.session_id}/reports`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(op.payload),
+            });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
+            if (resSnap.ok) {
+              const snap = (await resSnap.json()) as SessionSnapshot;
+              await saveLocalSession(snap);
+              setSession(snap);
+            }
+            await updateOpState(op.op_id, "CONFIRMED");
+            synced++;
           }
-          await updateOpState(op.op_id, "CONFIRMED");
-          synced++;
-        } else if (op.kind === "CREATE_REPORT") {
-          const r = await fetch(`/api/v1/sessions/${op.session_id}/reports`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(op.payload),
-          });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const resSnap = await fetch(`/api/v1/sessions/${op.session_id}`);
-          if (resSnap.ok) {
-            const snap = (await resSnap.json()) as SessionSnapshot;
-            await saveLocalSession(snap);
-            setSession(snap);
-          }
-          await updateOpState(op.op_id, "CONFIRMED");
-          synced++;
+        } catch (err) {
+          await updateOpState(op.op_id, "RECOVERABLE_ERROR", (err as Error).message);
         }
-      } catch (err) {
-        await updateOpState(op.op_id, "RECOVERABLE_ERROR", (err as Error).message);
       }
-    }
-    setOps(await listOps());
-    if (synced > 0) {
-      setBanner({ kind: "ok", text: `Sincronización completa: ${synced} operación(es) confirmada(s).` });
-      loadInbox();
+      setOps(await listOps());
+      if (synced > 0) {
+        setBanner({ kind: "ok", text: `Sincronización completa: ${synced} operación(es) confirmada(s).` });
+        loadInbox();
+      }
+    } finally {
+      syncingRef.current = false;
     }
   }
 
@@ -359,8 +367,8 @@ export default function App() {
   async function submitControlAction(
     outcome: "CONFORMANT" | "OBSERVED" | "INCOMPLETE" | "DEFERRED" | "NOT_APPLICABLE"
   ) {
-    if (!session || !session.next_control) return;
-    const ctrl = session.next_control;
+    if (!session || !activeCtrl) return;
+    const ctrl = activeCtrl;
     const provided = new Set(ctrl.provided_evidence);
     if (tapCapture) provided.add("AUDIO_TAP");
     if (photoCheck?.isAcceptable) provided.add("PHOTO");
@@ -413,7 +421,9 @@ export default function App() {
       session_id: session.session.session_id,
       instance_id: ctrl.instance_id,
       payload: {
-        outcome: effective,
+        // Enviar la intención real del inspector para que el backend cree el hallazgo
+        // aun si falta foto/texto, manteniendo el control como INCOMPLETE.
+        outcome,
         inspector_text: inspectorText,
         reason: reasonText,
         actor_id: session.session.inspector_id,
@@ -427,6 +437,7 @@ export default function App() {
     });
 
     setSession(updatedSnap);
+    setSelectedInstanceId(null);
     setOps(await listOps());
     setTapCapture(null);
     setPhotoCheck(null);
@@ -495,6 +506,69 @@ export default function App() {
     }
   }
 
+  async function handleAttachClosurePhoto(obsId: string, e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const check = await processAndCheckPhoto(file);
+      if (!check.isAcceptable) {
+        setBanner({
+          kind: "warn",
+          text: `Foto posterior insuficiente (${check.issues.join(", ")}). Repite la foto.`,
+        });
+        return;
+      }
+      const fd = new FormData();
+      fd.append("closure_note", (reviewNote[obsId] ?? "").trim() || "Foto posterior adjuntada.");
+      fd.append("photo", check.blob, "after.jpg");
+      const r = await fetch(`/api/v1/observations/${obsId}/close`, {
+        method: "POST",
+        body: fd,
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      setBanner({
+        kind: "ok",
+        text: "Foto posterior adjuntada. NO cierra automáticamente: requiere aprobación humana.",
+      });
+      loadInbox();
+    } catch (err) {
+      setBanner({ kind: "danger", text: `Error subiendo foto posterior: ${(err as Error).message}` });
+    } finally {
+      e.target.value = "";
+    }
+  }
+
+  async function handleTogglePause() {
+    if (!session) return;
+    const isPaused = session.session.status === "PAUSED";
+    const nextStatus = isPaused ? "IN_PROGRESS" : "PAUSED";
+    const updatedSnap: SessionSnapshot = {
+      ...session,
+      session: { ...session.session, status: nextStatus, updated_at: new Date().toISOString() },
+    };
+    await saveLocalSession(updatedSnap);
+    setSession(updatedSnap);
+    if (navigator.onLine) {
+      try {
+        const endpoint = isPaused ? "resume" : "pause";
+        const r = await fetch(`/api/v1/sessions/${session.session.session_id}/${endpoint}`, {
+          method: "POST",
+        });
+        if (r.ok) {
+          const snap = (await r.json()) as SessionSnapshot;
+          await saveLocalSession(snap);
+          setSession(snap);
+        }
+      } catch {
+        // Estado preservado localmente en IndexedDB.
+      }
+    }
+    setBanner({
+      kind: isPaused ? "ok" : "warn",
+      text: isPaused ? "Visita retomada desde el último estado guardado." : "Visita pausada y guardada en el equipo.",
+    });
+  }
+
   async function handleHumanReview(obsId: string, decision: "APPROVE_CLOSE" | "REOPEN") {
     const note = (reviewNote[obsId] ?? "").trim() || "Decisión registrada en bandeja.";
     try {
@@ -522,7 +596,14 @@ export default function App() {
     }
   }
 
-  const activeCtrl = session?.next_control ?? null;
+  const activeCtrl = useMemo(() => {
+    if (!session) return null;
+    if (selectedInstanceId) {
+      const picked = session.controls.find((c) => c.instance_id === selectedInstanceId);
+      if (picked) return picked;
+    }
+    return session.next_control ?? null;
+  }, [session, selectedInstanceId]);
 
   return (
     <div className="app-shell">
@@ -647,9 +728,14 @@ export default function App() {
                     <strong>{session.session.unit_id}</strong> ·{" "}
                     <span className="muted">v{session.session.protocol_version}</span>
                   </div>
-                  <button className="btn" onClick={() => setSession(null)}>
-                    Nueva visita
-                  </button>
+                  <div className="row">
+                    <button className="btn warn" onClick={handleTogglePause}>
+                      {session.session.status === "PAUSED" ? "Retomar visita" : "Pausar"}
+                    </button>
+                    <button className="btn" onClick={() => setSession(null)}>
+                      Nueva visita
+                    </button>
+                  </div>
                 </div>
                 <div className="grid-metrics">
                   <div className="metric">
@@ -781,10 +867,19 @@ export default function App() {
                 <section className="card">
                   <h3>Controles omitidos / pendientes ({session.omitted_controls.length})</h3>
                   {session.omitted_controls.map((om) => (
-                    <div key={om.instance_id} className="list-item">
+                    <button
+                      key={om.instance_id}
+                      type="button"
+                      className="list-item"
+                      style={{ width: "100%", textAlign: "left", cursor: "pointer", color: "inherit" }}
+                      onClick={() => {
+                        setSelectedInstanceId(om.instance_id);
+                        setBanner({ kind: "ok", text: `Retomando control: ${om.title}.` });
+                      }}
+                    >
                       <strong>{om.title}</strong> ({om.control_state})
-                      <div className="muted">{om.reason}</div>
-                    </div>
+                      <div className="muted">{om.reason} · Toca para retomar</div>
+                    </button>
                   ))}
                 </section>
               )}
@@ -850,6 +945,15 @@ export default function App() {
                   {obs.contract_match_verified && (
                     <div className="muted">Ref. contrato (P1): {obs.contract_code} · {obs.clause_ref}</div>
                   )}
+                  <div className="field" style={{ marginTop: 8 }}>
+                    <label>Adjuntar foto posterior (no cierra automáticamente)</label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => handleAttachClosurePhoto(obs.observation_id, e)}
+                    />
+                  </div>
                   <div className="field" style={{ marginTop: 8 }}>
                     <input
                       placeholder="Fundamento de decisión humana..."

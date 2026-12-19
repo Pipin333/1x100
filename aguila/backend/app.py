@@ -299,14 +299,31 @@ def create_app(
         }
 
     @app.put("/api/v1/sites/{site_id}/assignment")
-    async def put_site_assignment(site_id: str, payload: SiteAssignment) -> dict[str, Any]:
+    async def put_site_assignment(
+        site_id: str,
+        payload: SiteAssignment,
+        x_actor_role: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        if x_actor_role not in AUTHORIZED_REVIEW_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo QUALITY_LEAD o SITE_MANAGER pueden modificar la asignación del encargado.",
+            )
         if payload.site_id != site_id:
             raise HTTPException(status_code=422, detail="site_id no coincide con la ruta.")
         saved = storage.upsert_site_assignment(payload)
         return {"site_id": site_id, "assigned": True, "assignment": saved.model_dump()}
 
     @app.delete("/api/v1/sites/{site_id}/assignment")
-    async def delete_site_assignment(site_id: str) -> dict[str, Any]:
+    async def delete_site_assignment(
+        site_id: str,
+        x_actor_role: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        if x_actor_role not in AUTHORIZED_REVIEW_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo QUALITY_LEAD o SITE_MANAGER pueden quitar la asignación del encargado.",
+            )
         removed = storage.delete_site_assignment(site_id)
         return {"site_id": site_id, "removed": removed, "warning": "Falta asignar encargado"}
 
@@ -482,8 +499,9 @@ def create_app(
                 acoustic_result_dict = tap_res.model_dump()
                 detected_acoustic = detected_acoustic or tap_res.classification
                 ai_indication["acoustic"] = acoustic_result_dict
-                audio_file_id = f"{SAFE_ID_RE.sub('_', instance_id)[:60]}_a{attempt_no:02d}"
-                audio_file_id = re.sub(r"[^A-Za-z0-9_-]", "_", audio_file_id)
+                inst_hash = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:10]
+                inst_slug = f"{re.sub(r'[^A-Za-z0-9_-]', '_', instance_id)[:40]}_{inst_hash}"
+                audio_file_id = f"{inst_slug}_a{attempt_no:02d}"
                 saved_wav = vault.save_wav(audio_file_id, audio_bytes)
                 storage.record_evidence_blob(
                     evidence_id=saved_wav.file_id,
@@ -553,7 +571,9 @@ def create_app(
                         resp_bad["control_state"] = "INCOMPLETE"
                     return JSONResponse(status_code=422, content=resp_bad)
 
-                photo_file_id = re.sub(r"[^A-Za-z0-9_-]", "_", f"{instance_id[:60]}_p{attempt_no:02d}")
+                inst_hash = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:10]
+                inst_slug = f"{re.sub(r'[^A-Za-z0-9_-]', '_', instance_id)[:40]}_{inst_hash}"
+                photo_file_id = f"{inst_slug}_p{attempt_no:02d}"
                 saved_jpg = vault.save_jpeg(photo_file_id, photo_bytes)
                 storage.record_evidence_blob(
                     evidence_id=saved_jpg.file_id,
@@ -1012,11 +1032,15 @@ def create_app(
         x_actor_role: str | None = Header(default=None),
     ) -> dict[str, Any]:
         """Decisión humana autorizada para cerrar o reabrir una observación."""
-        effective_role = x_actor_role or payload.actor_role
-        if effective_role not in AUTHORIZED_REVIEW_ROLES:
+        if payload.actor_role not in AUTHORIZED_REVIEW_ROLES:
             raise HTTPException(
                 status_code=403,
                 detail="Solo QUALITY_LEAD o SITE_MANAGER pueden cerrar o reabrir hallazgos.",
+            )
+        if x_actor_role is not None and x_actor_role not in AUTHORIZED_REVIEW_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail="Encabezado X-Actor-Role no autorizado para cerrar o reabrir hallazgos.",
             )
         updated = storage.record_human_review(
             observation_id=observation_id,

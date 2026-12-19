@@ -241,8 +241,23 @@ def test_r3_missing_manager_missing_contract_and_human_review_rbac(tmp_path: Pat
     sharp = _sharp_jpeg()
 
     with TestClient(app) as client:
-        # Eliminar asignación de encargado para probar advertencia.
-        client.delete("/api/v1/sites/OBRA-LOS-CASTANOS/assignment")
+        # Sin rol autorizado -> 403 al modificar/eliminar asignación de encargado.
+        assert client.delete("/api/v1/sites/OBRA-LOS-CASTANOS/assignment").status_code == 403
+        assert (
+            client.delete(
+                "/api/v1/sites/OBRA-LOS-CASTANOS/assignment",
+                headers={"X-Actor-Role": "INSPECTOR"},
+            ).status_code
+            == 403
+        )
+        # Eliminar asignación de encargado con rol autorizado para probar advertencia.
+        assert (
+            client.delete(
+                "/api/v1/sites/OBRA-LOS-CASTANOS/assignment",
+                headers={"X-Actor-Role": "SITE_MANAGER"},
+            ).status_code
+            == 200
+        )
         s = client.post(
             "/api/v1/sessions",
             json={"session_id": "ses_nocontract", "unit_id": "DEPTO-901", "room_codes": ["BANO_PRINCIPAL"]},
@@ -290,6 +305,14 @@ def test_r3_missing_manager_missing_contract_and_human_review_rbac(tmp_path: Pat
         assert ok.status_code == 200
         assert ok.json()["observation"]["review_status"] == "CLOSED_BY_HUMAN"
 
+        # Header no autorizado bloquea incluso si el body dice SITE_MANAGER.
+        spoofed = client.post(
+            f"/api/v1/observations/{obs_id}/review",
+            headers={"X-Actor-Role": "INSPECTOR"},
+            json={"decision": "REOPEN", "actor_id": "Otro", "actor_role": "SITE_MANAGER", "rationale": "Spoof"},
+        )
+        assert spoofed.status_code == 403
+
 
 def test_r3_audio_clipping_and_evidence_hash_no_overwrite(tmp_path: Path) -> None:
     """Verifica detección de clipping acústico y rechazo de sobrescritura SHA-256 distinta."""
@@ -308,3 +331,41 @@ def test_r3_audio_clipping_and_evidence_hash_no_overwrite(tmp_path: Path) -> Non
     assert saved_1.sha256 == saved_same.sha256
     with pytest.raises(FileExistsError):
         vault.save_jpeg("ev_fixed_01", img_b)
+
+
+def test_r3_two_distinct_wavs_no_collision_and_finding_without_text(tmp_path: Path) -> None:
+    """Regresión: 2 audios WAV distintos no colisionan y hallazgo sin foto/texto sí se crea."""
+    app = _make_app(tmp_path)
+    wav_a = _wav_pcm16(freq_hz=450.0, amplitude=12000.0)
+    wav_b = _wav_pcm16(freq_hz=2300.0, amplitude=11000.0)
+
+    with TestClient(app) as client:
+        s = client.post(
+            "/api/v1/sessions",
+            json={"session_id": "ses_audio_distinct", "unit_id": "DEPTO-405", "room_codes": ["BANO_PRINCIPAL", "COCINA"]},
+        ).json()
+        cer_bano = next(c for c in s["controls"] if c["step_code"] == "CERAMICA_ADHERENCIA")
+        cer_cocina = next(c for c in s["controls"] if c["step_code"] == "CERAMICA_MURO_COCINA")
+
+        r1 = client.post(
+            f"/api/v1/sessions/ses_audio_distinct/controls/{cer_bano['instance_id']}/evaluate",
+            data={"op_id": "op_wav_1", "outcome": "OBSERVED", "inspector_text": ""},
+            files={"audio": ("tap1.wav", wav_a, "audio/wav")},
+        )
+        assert r1.status_code == 201
+        assert r1.json()["control"]["control_state"] == "INCOMPLETE"
+        assert r1.json()["observation"] is not None
+        assert r1.json()["observation"]["review_status"] == "PENDING_REVIEW"
+        assert r1.json()["observation"]["evidence_pending"] is True
+
+        r2 = client.post(
+            f"/api/v1/sessions/ses_audio_distinct/controls/{cer_cocina['instance_id']}/evaluate",
+            data={"op_id": "op_wav_2", "outcome": "CONFORMANT", "inspector_text": ""},
+            files={"audio": ("tap2.wav", wav_b, "audio/wav")},
+        )
+        assert r2.status_code == 201
+        url_1 = r1.json()["control"]["evidence_urls"]["AUDIO_TAP"]
+        url_2 = r2.json()["control"]["evidence_urls"]["AUDIO_TAP"]
+        assert url_1 != url_2
+        assert client.get(url_1).status_code == 200
+        assert client.get(url_2).status_code == 200
