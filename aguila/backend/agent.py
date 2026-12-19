@@ -34,14 +34,25 @@ SAFETY_RIC_ELECTRICAL = (
 
 SYSTEM_PROMPT = (
     "Eres Águila, copiloto de inspección de obra en Chile. "
-    "Responde en español chileno técnico, claro y breve (máximo 2 frases en speech_reply). "
-    "Usa únicamente las reglas normativas entregadas en el contexto; no inventes artículos ni tolerancias. "
+    "En el campo 'speech_reply' responde directamente la consulta del inspector EXCLUSIVAMENTE en español de Chile "
+    "(prohibido usar portugués o inglés), claro y breve (máximo 2 frases; nunca escribas JSON ni nombres de campos). "
+    "Usa únicamente las reglas normativas entregadas en 'reglas_normativas_borrador'; no inventes artículos ni cifras. "
     "Reglas de seguridad inviolables: nunca instruyas a presurizar instalaciones (RIDAA-R03), "
     "abrir tableros o cajas energizadas (RIC-E04, RIC-E07) ni tocar conductores. "
     "Nunca cierres hallazgos automáticamente ni declares incumplimiento jurídico definitivo desde una foto. "
-    "Si el inspector pide marcar CONFORME o registrar HALLAZGO, devuelve requires_confirmation=true. "
-    "Responde exclusivamente en el JSON del esquema solicitado."
+    "Si es solo una pregunta normativa o consulta, usa 'action': 'NONE'. "
+    "Solo usa NEXT_CONTROL si el inspector pide explícitamente avanzar o pasar al siguiente paso."
 )
+
+
+class RemoteLlmReply(BaseModel):
+    """Esquema mínimo para modelos 3B/4B: reduce latencia y evita drift de campos."""
+
+    speech_reply: str = Field(
+        description="Respuesta hablada en español chileno, 1 a 2 frases útiles y directas para el inspector."
+    )
+    action: AgentAction = "NONE"
+    note: str = ""
 
 
 class NormativeCitation(BaseModel):
@@ -228,10 +239,10 @@ class ConversationalAgentService:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": json.dumps(context_block, ensure_ascii=False)},
             ],
-            "format": AgentTurnResponse.model_json_schema(),
+            "format": RemoteLlmReply.model_json_schema(),
         }
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            async with httpx.AsyncClient(timeout=20.0) as client:
                 res = await client.post(
                     f"{self.inference_url}/chat",
                     headers=self._auth_headers(),
@@ -241,13 +252,33 @@ class ConversationalAgentService:
                 return None
             raw_content = res.json().get("message", {}).get("content", "")
             parsed = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
-            parsed["transcript"] = transcript
-            parsed["engine"] = "REMOTE_LLM"
-            if not parsed.get("citations") and rules:
-                parsed["citations"] = [_to_citation(r).model_dump() for r in rules]
-            if not parsed.get("resume_prompt"):
-                parsed["resume_prompt"] = self._build_resume_prompt(state)
-            return AgentTurnResponse.model_validate(parsed)
+            slim = RemoteLlmReply.model_validate(parsed)
+            reply_text = slim.speech_reply.strip()
+            if not reply_text or "requires_confirmation" in reply_text.lower():
+                return None
+            args = {"note": slim.note.strip()} if slim.note.strip() else {}
+            norm_msg = _norm(transcript)
+            is_norm_question = "?" in transcript or bool(
+                re.search(
+                    r"\b(norma|tolerancia|dice|oguc|ric|ridaa|cdt|altura|ancho|presion|ceja|cuanto|cuanta|pide|exige|permitid)\b",
+                    norm_msg,
+                )
+            )
+            action = slim.action
+            if is_norm_question and action == "NEXT_CONTROL" and not any(
+                k in norm_msg for k in ("siguiente", "avanza", "salta")
+            ):
+                action = "NONE"
+            return AgentTurnResponse(
+                transcript=transcript,
+                speech_reply=reply_text,
+                action=action,
+                args=args,
+                citations=[_to_citation(r) for r in rules],
+                requires_confirmation=action in ("OPEN_FINDING", "MARK_CONFORMANT"),
+                resume_prompt=self._build_resume_prompt(state),
+                engine="REMOTE_LLM",
+            )
         except (httpx.HTTPError, ValueError, TypeError):
             return None
 
