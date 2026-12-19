@@ -1,4 +1,4 @@
--- Migración 004: RIC eléctricos. Ejecutar después de oguc_rules_postgres.sql.
+-- Migración 004: RIC eléctricos. Ejecutar después de 20261219015400_normativa_oguc_borrador.sql.
 -- Versión de referencia: fecha de consulta SEC 2026-12-19, NO fecha de entrada en vigencia.
 -- Síntesis del usuario contrastada con los pliegos oficiales publicados por SEC.
 -- Aplicabilidad y versiones deben confirmarse para el proyecto. Todos los registros son borradores.

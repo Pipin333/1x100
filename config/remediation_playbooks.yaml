@@ -1,0 +1,211 @@
+# Playbooks de solución para el agente de soluciones y planificación.
+#
+# TODOS los precios, rendimientos y duraciones son DATOS DE EJEMPLO para la demo
+# (estimados de referencia). No son cotizaciones ni programación contractual.
+# Un profesional debe validarlos antes de usarlos en obra.
+#
+# Cada playbook se asocia a un step_code del protocolo de inspección. Si un
+# hallazgo no tiene playbook, el agente arma opciones genéricas a partir del
+# remediation_template del paso (ver aguila/domain/remediation.py).
+
+playbooks_version: "0.1.0"
+moneda: "CLP"
+gastos_generales_pct: 12.0
+contingencia_pct: 10.0
+zona_horaria: "America/Santiago"
+jornada:
+  # dia: 0 = lunes ... 6 = domingo. Horario de trabajo en obra.
+  - {dia: 0, inicio: 8, fin: 17}
+  - {dia: 1, inicio: 8, fin: 17}
+  - {dia: 2, inicio: 8, fin: 17}
+  - {dia: 3, inicio: 8, fin: 17}
+  - {dia: 4, inicio: 8, fin: 17}
+  - {dia: 5, inicio: 8, fin: 13}
+
+tarifas_genericas:
+  # Usadas por el planificador genérico cuando el paso no tiene playbook.
+  REVESTIMIENTOS: {rol: "Maestro ceramista", tarifa_hh: 9000}
+  GASFITERIA_SELLOS: {rol: "Maestro gásfiter", tarifa_hh: 10000}
+  ELECTRICIDAD: {rol: "Instalador eléctrico SEC", tarifa_hh: 12000}
+  MUEBLES_TERMINACIONES: {rol: "Maestro mueblista", tarifa_hh: 9000}
+  TERMINACIONES_GENERALES: {rol: "Maestro de terminaciones", tarifa_hh: 8500}
+
+playbooks:
+  CERAMICA_ADHERENCIA:
+    hallazgo_tipo: "Palmeta hueca (soplada) en piso o muro de baño"
+    opciones:
+      - option_id: "REPOSICION_PUNTUAL"
+        titulo: "Reposición puntual de las palmetas huecas"
+        descripcion: "Retirar solo las palmetas que suenan huecas, limpiar y preparar el sustrato, reinstalar con adhesivo flexible de fraguado rápido por doble encolado y fraguar."
+        cuando_conviene: "Pocas palmetas huecas aisladas, sustrato sano y piezas de reposición del mismo lote."
+        riesgos:
+          - "Diferencia de tono si no quedan piezas del mismo lote."
+          - "Si el sustrato está contaminado, el hueco puede reaparecer en palmetas vecinas."
+        preferida: true
+        recursos:
+          humanos:
+            - {rol: "Maestro ceramista", cantidad: 1, horas: 5, tarifa_hh: 9000}
+            - {rol: "Ayudante", cantidad: 1, horas: 5, tarifa_hh: 5500}
+          tecnicos:
+            - {item: "Porcelanato de reposición 60x60 (mismo lote)", unidad: "m2", cantidad: 1, precio_unitario: 18000}
+            - {item: "Adhesivo flexible fraguado rápido C2F (saco 25 kg)", unidad: "saco", cantidad: 1, precio_unitario: 16500}
+            - {item: "Fragüe sanitario color existente (kg)", unidad: "kg", cantidad: 2, precio_unitario: 3200}
+            - {item: "Cortadora, llana dentada, mazo de goma y niveles", unidad: "global", cantidad: 1, precio_unitario: 12000}
+          infraestructura:
+            - {item: "Protección de tina, desagüe y vanitorio", unidad: "global", cantidad: 1, precio_unitario: 6000}
+            - {item: "Retiro de escombros del departamento", unidad: "global", cantidad: 1, precio_unitario: 8000}
+            - {item: "Acceso coordinado al departamento y corte de uso del baño", unidad: "global", cantidad: 1, precio_unitario: 0}
+        tareas:
+          - {tarea_id: "T1", nombre: "Coordinar acceso y proteger el baño", horas: 0.5, recurso: "Ayudante"}
+          - {tarea_id: "T2", nombre: "Retirar palmetas huecas y limpiar sustrato", horas: 1.5, recurso: "Maestro ceramista", depende_de: ["T1"]}
+          - {tarea_id: "T3", nombre: "Reinstalar palmetas con doble encolado", horas: 2, recurso: "Maestro ceramista", depende_de: ["T2"]}
+          - {tarea_id: "T4", nombre: "Curado del adhesivo de fraguado rápido", horas: 4, espera: true, depende_de: ["T3"]}
+          - {tarea_id: "T5", nombre: "Fraguar, limpiar y retirar protecciones", horas: 1, recurso: "Maestro ceramista", depende_de: ["T4"]}
+          - {tarea_id: "T6", nombre: "Curado del fragüe (sin tránsito ni agua)", horas: 12, espera: true, depende_de: ["T5"]}
+          - {tarea_id: "T7", nombre: "Prueba de golpe y foto después para el cierre", horas: 0.5, recurso: "Inspector de calidad", depende_de: ["T6"]}
+
+      - option_id: "INYECCION_RESINA"
+        titulo: "Inyección de resina epóxica sin retirar la palmeta"
+        descripcion: "Perforar la cantería en las esquinas de la palmeta hueca, inyectar resina epóxica de baja viscosidad para rellenar el vacío, cargar la pieza y resellar la cantería."
+        cuando_conviene: "Palmeta sana (sin fisuras) con vacío parcial bajo la pieza y sin piezas de reposición disponibles."
+        riesgos:
+          - "No corrige un sustrato contaminado ni sin adherencia en toda la superficie."
+          - "Requiere verificar con nueva prueba de golpe; si persiste el sonido hueco, pasar a reposición."
+        recursos:
+          humanos:
+            - {rol: "Aplicador de resinas", cantidad: 1, horas: 3, tarifa_hh: 11000}
+          tecnicos:
+            - {item: "Resina epóxica de inyección (kit 1 kg)", unidad: "kit", cantidad: 1, precio_unitario: 24000}
+            - {item: "Taladro con broca de 4 mm y pistola de inyección", unidad: "global", cantidad: 1, precio_unitario: 9000}
+            - {item: "Fragüe sanitario color existente (kg)", unidad: "kg", cantidad: 1, precio_unitario: 3200}
+          infraestructura:
+            - {item: "Protección de tina, desagüe y vanitorio", unidad: "global", cantidad: 1, precio_unitario: 6000}
+            - {item: "Ventilación del baño durante el curado", unidad: "global", cantidad: 1, precio_unitario: 0}
+        tareas:
+          - {tarea_id: "T1", nombre: "Marcar la zona hueca con prueba de golpe", horas: 0.5, recurso: "Aplicador de resinas"}
+          - {tarea_id: "T2", nombre: "Perforar cantería e inyectar resina", horas: 1.5, recurso: "Aplicador de resinas", depende_de: ["T1"]}
+          - {tarea_id: "T3", nombre: "Curado de la resina con carga sobre la pieza", horas: 8, espera: true, depende_de: ["T2"]}
+          - {tarea_id: "T4", nombre: "Resellar cantería y limpiar", horas: 1, recurso: "Aplicador de resinas", depende_de: ["T3"]}
+          - {tarea_id: "T5", nombre: "Prueba de golpe y foto después para el cierre", horas: 0.5, recurso: "Inspector de calidad", depende_de: ["T4"]}
+
+      - option_id: "RECAMBIO_PANO"
+        titulo: "Recambio completo del paño de piso"
+        descripcion: "Retirar todo el paño de piso del baño, regularizar el sustrato, reinstalar porcelanato nuevo con adhesivo flexible y fraguar."
+        cuando_conviene: "Muchas palmetas huecas, sustrato con problemas generalizados o sin piezas del mismo lote (para evitar diferencias de tono)."
+        riesgos:
+          - "Mayor costo y tiempo; probablemente excede el plazo contractual de corrección."
+          - "Riesgo de dañar sellos de tina y desagüe al demoler: revisar sellos al terminar."
+        recursos:
+          humanos:
+            - {rol: "Maestro ceramista", cantidad: 1, horas: 16, tarifa_hh: 9000}
+            - {rol: "Ayudante", cantidad: 1, horas: 16, tarifa_hh: 5500}
+          tecnicos:
+            - {item: "Porcelanato 60x60 nuevo (incluye 10% de pérdida)", unidad: "m2", cantidad: 5, precio_unitario: 18000}
+            - {item: "Adhesivo flexible C2 (saco 25 kg)", unidad: "saco", cantidad: 4, precio_unitario: 12500}
+            - {item: "Mortero de regularización (saco 25 kg)", unidad: "saco", cantidad: 3, precio_unitario: 5500}
+            - {item: "Fragüe sanitario (kg)", unidad: "kg", cantidad: 5, precio_unitario: 3200}
+            - {item: "Demoledor eléctrico, cortadora y herramientas", unidad: "global", cantidad: 1, precio_unitario: 25000}
+          infraestructura:
+            - {item: "Protección de tina, desagüe, vanitorio y pasillo", unidad: "global", cantidad: 1, precio_unitario: 10000}
+            - {item: "Retiro de escombros (maxisaco)", unidad: "global", cantidad: 1, precio_unitario: 35000}
+            - {item: "Baño fuera de servicio y acceso coordinado", unidad: "global", cantidad: 1, precio_unitario: 0}
+        tareas:
+          - {tarea_id: "T1", nombre: "Proteger y demoler paño de piso", horas: 4, recurso: "Ayudante"}
+          - {tarea_id: "T2", nombre: "Regularizar sustrato", horas: 3, recurso: "Maestro ceramista", depende_de: ["T1"]}
+          - {tarea_id: "T3", nombre: "Secado del mortero de regularización", horas: 24, espera: true, depende_de: ["T2"]}
+          - {tarea_id: "T4", nombre: "Instalar porcelanato nuevo", horas: 7, recurso: "Maestro ceramista", depende_de: ["T3"]}
+          - {tarea_id: "T5", nombre: "Curado del adhesivo", horas: 24, espera: true, depende_de: ["T4"]}
+          - {tarea_id: "T6", nombre: "Fraguar, limpiar y revisar sellos de tina y desagüe", horas: 2, recurso: "Maestro ceramista", depende_de: ["T5"]}
+          - {tarea_id: "T7", nombre: "Curado del fragüe", horas: 12, espera: true, depende_de: ["T6"]}
+          - {tarea_id: "T8", nombre: "Prueba de golpe y foto después para el cierre", horas: 0.5, recurso: "Inspector de calidad", depende_de: ["T7"]}
+
+  SELLO_SILICONA_TINA:
+    hallazgo_tipo: "Sello de silicona cortado o desprendido en zona húmeda"
+    opciones:
+      - option_id: "RESELLADO_COMPLETO"
+        titulo: "Retiro total y resellado continuo"
+        descripcion: "Retirar toda la silicona del encuentro, limpiar y secar la junta, aplicar cordón continuo de silicona sanitaria antihongos."
+        cuando_conviene: "Siempre que el sello tenga cortes, burbujas o desprendimientos en más de un punto."
+        riesgos:
+          - "Requiere 24 h sin uso de la tina para el curado."
+        preferida: true
+        recursos:
+          humanos:
+            - {rol: "Maestro gásfiter", cantidad: 1, horas: 2, tarifa_hh: 10000}
+          tecnicos:
+            - {item: "Silicona sanitaria antihongos (cartucho)", unidad: "cartucho", cantidad: 2, precio_unitario: 6500}
+            - {item: "Alcohol isopropílico y paños", unidad: "global", cantidad: 1, precio_unitario: 3000}
+          infraestructura:
+            - {item: "Baño sin uso de tina durante el curado", unidad: "global", cantidad: 1, precio_unitario: 0}
+        tareas:
+          - {tarea_id: "T1", nombre: "Retirar silicona defectuosa y limpiar junta", horas: 1, recurso: "Maestro gásfiter"}
+          - {tarea_id: "T2", nombre: "Secado de la junta", horas: 2, espera: true, depende_de: ["T1"]}
+          - {tarea_id: "T3", nombre: "Aplicar cordón continuo de silicona", horas: 1, recurso: "Maestro gásfiter", depende_de: ["T2"]}
+          - {tarea_id: "T4", nombre: "Curado de la silicona", horas: 24, espera: true, depende_de: ["T3"]}
+          - {tarea_id: "T5", nombre: "Prueba de agua y foto después para el cierre", horas: 0.5, recurso: "Inspector de calidad", depende_de: ["T4"]}
+      - option_id: "PARCHE_LOCAL"
+        titulo: "Reparación local del tramo dañado"
+        descripcion: "Cortar solo el tramo dañado del sello y rellenar con silicona nueva."
+        cuando_conviene: "Un solo corte puntual menor a 10 cm, con el resto del sello adherido."
+        riesgos:
+          - "La unión entre silicona vieja y nueva es un punto débil; puede volver a filtrar."
+        recursos:
+          humanos:
+            - {rol: "Maestro gásfiter", cantidad: 1, horas: 1, tarifa_hh: 10000}
+          tecnicos:
+            - {item: "Silicona sanitaria antihongos (cartucho)", unidad: "cartucho", cantidad: 1, precio_unitario: 6500}
+          infraestructura:
+            - {item: "Baño sin uso de tina durante el curado", unidad: "global", cantidad: 1, precio_unitario: 0}
+        tareas:
+          - {tarea_id: "T1", nombre: "Cortar tramo dañado y limpiar", horas: 0.5, recurso: "Maestro gásfiter"}
+          - {tarea_id: "T2", nombre: "Rellenar con silicona nueva", horas: 0.5, recurso: "Maestro gásfiter", depende_de: ["T1"]}
+          - {tarea_id: "T3", nombre: "Curado de la silicona", horas: 24, espera: true, depende_de: ["T2"]}
+          - {tarea_id: "T4", nombre: "Prueba de agua y foto después para el cierre", horas: 0.5, recurso: "Inspector de calidad", depende_de: ["T3"]}
+
+  BANO_ACCESIBLE:
+    # Se activa cuando el cruce normativo (PR 21) registre un "no cumple" en el
+    # control opcional de baño accesible, p. ej. barra de apoyo fuera de medida.
+    hallazgo_tipo: "Barra de apoyo de baño accesible fuera de la medida exigida"
+    opciones:
+      - option_id: "REEMPLAZO_BARRA"
+        titulo: "Reemplazar la barra por una del diámetro y altura exigidos"
+        descripcion: "Desmontar la barra, instalar una barra certificada con el diámetro y la altura que pide la norma, con fijación a elemento resistente."
+        cuando_conviene: "Cuando la barra instalada no cumple el diámetro o la forma exigida."
+        riesgos:
+          - "Las perforaciones antiguas quedan a la vista: hay que reponer cerámica o usar tapas."
+          - "El diámetro exigido está pendiente de interpretación profesional (OGUC-A21): confirmar antes de comprar."
+        preferida: true
+        recursos:
+          humanos:
+            - {rol: "Maestro de terminaciones", cantidad: 1, horas: 3, tarifa_hh: 8500}
+          tecnicos:
+            - {item: "Barra de apoyo acero inoxidable certificada", unidad: "unidad", cantidad: 1, precio_unitario: 45000}
+            - {item: "Fijaciones químicas o tarugos de alta carga", unidad: "kit", cantidad: 1, precio_unitario: 8000}
+            - {item: "Taladro percutor y broca para cerámica", unidad: "global", cantidad: 1, precio_unitario: 6000}
+          infraestructura:
+            - {item: "Acceso al baño y protección del piso", unidad: "global", cantidad: 1, precio_unitario: 3000}
+        tareas:
+          - {tarea_id: "T1", nombre: "Confirmar medida exigida con el profesional responsable", horas: 1, recurso: "Inspector de calidad"}
+          - {tarea_id: "T2", nombre: "Desmontar barra existente", horas: 0.5, recurso: "Maestro de terminaciones", depende_de: ["T1"]}
+          - {tarea_id: "T3", nombre: "Instalar barra nueva a la altura exigida", horas: 2, recurso: "Maestro de terminaciones", depende_de: ["T2"]}
+          - {tarea_id: "T4", nombre: "Curado de fijación química", horas: 4, espera: true, depende_de: ["T3"]}
+          - {tarea_id: "T5", nombre: "Prueba de carga, medición y foto después", horas: 0.5, recurso: "Inspector de calidad", depende_de: ["T4"]}
+      - option_id: "REUBICACION_BARRA"
+        titulo: "Reubicar la barra existente a la altura correcta"
+        descripcion: "Mantener la barra si su diámetro cumple y solo corregir la altura o la distancia al artefacto."
+        cuando_conviene: "Solo si el no cumple es de altura o ubicación, no de diámetro."
+        riesgos:
+          - "No sirve si el problema es el diámetro de la barra."
+        recursos:
+          humanos:
+            - {rol: "Maestro de terminaciones", cantidad: 1, horas: 2.5, tarifa_hh: 8500}
+          tecnicos:
+            - {item: "Fijaciones químicas o tarugos de alta carga", unidad: "kit", cantidad: 1, precio_unitario: 8000}
+            - {item: "Tapas o reposición de cerámica en perforaciones antiguas", unidad: "global", cantidad: 1, precio_unitario: 10000}
+          infraestructura:
+            - {item: "Acceso al baño y protección del piso", unidad: "global", cantidad: 1, precio_unitario: 3000}
+        tareas:
+          - {tarea_id: "T1", nombre: "Desmontar y marcar nueva ubicación", horas: 0.5, recurso: "Maestro de terminaciones"}
+          - {tarea_id: "T2", nombre: "Reinstalar barra y tapar perforaciones", horas: 2, recurso: "Maestro de terminaciones", depende_de: ["T1"]}
+          - {tarea_id: "T3", nombre: "Curado de fijación química", horas: 4, espera: true, depende_de: ["T2"]}
+          - {tarea_id: "T4", nombre: "Prueba de carga, medición y foto después", horas: 0.5, recurso: "Inspector de calidad", depende_de: ["T3"]}

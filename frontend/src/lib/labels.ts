@@ -43,7 +43,7 @@ const REVIEW_STATUS_LABELS: Record<string, string> = {
 };
 
 const EVIDENCE_LABELS: Record<EvidenceKind, string> = {
-  AUDIO_TAP: "Prueba de golpe (3 s)",
+  AUDIO_TAP: "Prueba de golpe (5 s)",
   PHOTO: "Foto del paño",
   PHYSICAL_CONFIRM: "Prueba física confirmada",
 };
@@ -282,6 +282,9 @@ export function formatPhotoIssues(issues: string[]): string {
   return issues
     .map((issue) => {
       const lower = issue.toLowerCase();
+      if (lower.includes("movid") || lower.includes("movimiento")) {
+        return "Foto movida: afirma el pulso y repite la toma";
+      }
       if (lower.includes("borros") || lower.includes("nitid") || lower.includes("blur")) {
         return "Imagen borrosa: apoya bien el pulso y acércate";
       }

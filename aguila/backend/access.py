@@ -17,6 +17,7 @@ MANAGER_ROUTES = {
     "/api/v1/reports/{report_id}/export",
     "/api/v1/observations/{observation_id}/review",
     "/api/v1/observations/{observation_id}/close",
+    "/api/v1/observations/{observation_id}/remediation/plan",
 }
 
 

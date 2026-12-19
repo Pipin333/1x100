@@ -1,5 +1,5 @@
 -- Migración 003: condiciones generales de seguridad, OGUC.
--- Ejecutar después de oguc_rules_postgres.sql; compatible con oguc_incendios_postgres.sql.
+-- Ejecutar después de 20261219015400_normativa_oguc_borrador.sql; compatible con 20261219022000_normativa_oguc_incendios_borrador.sql.
 -- Fuente: documento aportado OGUC DE LAS CONDICIONES GENERALES DE SEGURIDAD.docx.
 -- Artículos 4.2.4, 4.2.10, 4.2.22 y 4.2.24; contraste BCN consolidada 2026-10-02.
 -- Borradores hasta revisión profesional. No equivalen a certificación ni cubren toda la OGUC.

@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluateRule, parseMeasure, serializeInputs } from './src/lib/normativeCheck.ts';
+
+const H01 = {
+  rule_id: 'OGUC-H01', revision: 1, source_id: 'OGUC', article: '4.1.1', metodo: 'medicion',
+  aplica_si: '', requisito: 'Altura piso a cielo >= 2,30 m.', evidencia_requerida: '', is_draft: true, guia: '',
+  measures: [{ key: 'altura_piso_cielo_m', label: 'Altura piso a cielo', unit: 'm', comparator: 'min', limit: 2.3 }],
+};
+const PIN = {
+  ...H01, rule_id: 'CDT-PIN-01', metodo: 'visual',
+  measures: [{ key: 'defecto_largo_mm', label: 'Largo', unit: 'mm', comparator: 'max', limit: 5 }],
+};
+const S15 = {
+  ...H01, rule_id: 'OGUC-S15',
+  measures: [{ key: 'altura_mecanismo_m', label: 'Mecanismo', unit: 'm', comparator: 'target', limit: 0.95 }],
+};
+const val = (k, v) => ({ aplica: true, valores: { [k]: v } });
+
+test('accepts comma or dot decimals and rejects junk', () => {
+  assert.equal(parseMeasure('2,35'), 2.35);
+  assert.equal(parseMeasure(' 2.3 '), 2.3);
+  assert.equal(parseMeasure(''), null);
+  assert.equal(parseMeasure('-1'), null);
+  assert.equal(parseMeasure('abc'), null);
+});
+
+test('mirrors backend outcomes', () => {
+  assert.equal(evaluateRule(H01, val('altura_piso_cielo_m', '2,30')).outcome, 'CUMPLE');
+  const low = evaluateRule(H01, val('altura_piso_cielo_m', '2,25'));
+  assert.equal(low.outcome, 'NO_CUMPLE');
+  assert.match(low.motivo, /2,25 m < mínimo 2,3 m/);
+  assert.equal(evaluateRule(H01, undefined).outcome, 'REQUIERE_REVISION');
+  assert.equal(evaluateRule(PIN, val('defecto_largo_mm', '3')).outcome, 'REQUIERE_REVISION');
+  assert.equal(evaluateRule(PIN, val('defecto_largo_mm', '8')).outcome, 'NO_CUMPLE');
+  assert.equal(evaluateRule(S15, val('altura_mecanismo_m', '1')).outcome, 'REQUIERE_REVISION');
+  assert.equal(evaluateRule(S15, val('altura_mecanismo_m', '0,95')).outcome, 'CUMPLE');
+  assert.equal(evaluateRule(H01, { aplica: false, valores: {} }).outcome, 'NO_APLICA');
+});
+
+test('serializes only informed rules as numbers', () => {
+  assert.equal(serializeInputs([H01, PIN], {}), '');
+  assert.deepEqual(
+    JSON.parse(serializeInputs([H01, PIN], {
+      'OGUC-H01': val('altura_piso_cielo_m', '2,4'),
+      'CDT-PIN-01': { aplica: true, valores: { defecto_largo_mm: '' } },
+    })),
+    { 'OGUC-H01': { aplica: true, valores: { altura_piso_cielo_m: 2.4 } } },
+  );
+});
+
+test('range comparator and visual part keep human in the loop', () => {
+  const A27 = { ...H01, rule_id: 'OGUC-A27',
+    measures: [{ key: 'h', label: 'Altura', unit: 'm', comparator: 'range', limit: 0.4, limit_max: 0.8 }] };
+  assert.equal(evaluateRule(A27, val('h', '0,8')).outcome, 'CUMPLE');
+  assert.equal(evaluateRule(A27, val('h', '0,85')).outcome, 'NO_CUMPLE');
+  const A21 = { ...H01, rule_id: 'OGUC-A21', parte_visual: 'superficie antideslizante',
+    measures: [{ key: 'd', label: 'Diámetro', unit: 'cm', comparator: 'min', limit: 3.5 }] };
+  const r = evaluateRule(A21, val('d', '6'));
+  assert.equal(r.outcome, 'REQUIERE_REVISION');
+  assert.match(r.motivo, /antideslizante/);
+});
+
+test('zona húmeda del baño (RIC-E01, RIC-E02, RIC-L17): sin medidas, nunca CUMPLE', () => {
+  const sinMedidas = (rule_id, metodo) => ({ ...H01, rule_id, metodo, measures: [] });
+  const defs = [sinMedidas('RIC-E01', 'mixta'), sinMedidas('RIC-E02', 'documental'), sinMedidas('RIC-L17', 'mixta')];
+  for (const def of defs) {
+    assert.equal(evaluateRule(def).outcome, 'REQUIERE_REVISION');
+    assert.equal(evaluateRule(def, { aplica: true, valores: {} }).outcome, 'REQUIERE_REVISION');
+    assert.equal(evaluateRule(def, { aplica: false, valores: {} }).outcome, 'NO_APLICA');
+  }
+  assert.match(evaluateRule(defs[1]).motivo, /documental/i);
+});

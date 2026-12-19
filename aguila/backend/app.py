@@ -33,6 +33,9 @@ from aguila.backend.access import install_access
 
 from aguila.backend.agent import ConversationalAgentService
 from aguila.backend.dashboard import build_manager_dashboard
+from aguila.backend.visual_evidence import VisualEvidenceService, check_chat_photo, clean_image, unavailable
+from aguila.domain.visual_policy import normative_blockers
+from aguila.backend.remediation_agent import RemediationAgentService
 from aguila.backend.notifier import (
     NotificationChannel,
     NotificationResult,
@@ -47,6 +50,11 @@ from aguila.backend.storage import AguilaV2Storage
 from aguila.domain.acoustic import analyze_ceramic_tap_wav
 from aguila.domain.analyzer import DeterministicOfflineAnalyzer, VlmAnalyzer
 from aguila.domain.evidence import EvidenceVault, evaluate_photo_quality
+from aguila.domain.remediation import (
+    RemediationDecision,
+    RemediationPlanner,
+    load_playbooks,
+)
 from aguila.domain.loaders import (
     find_step,
     load_inspection_protocols,
@@ -68,11 +76,22 @@ from aguila.domain.models import (
     InspectionReportVersion,
     InspectionSession,
     ObservationRecord,
+    NormativeReviewDecision,
     ObservationStatus,
     ReportState,
     SiteAssignment,
 )
 from aguila.domain.normativa_catalog import NormativeCatalog
+from aguila.domain.obra_contexto import ObraContexto, load_obra
+from aguila.domain.normative_checks import (
+    evaluate_step as evaluate_normative_step,
+    exam_envelope,
+    load_normative_checks,
+    missing_rules,
+    parse_rule_inputs,
+    step_check_catalog,
+    summarize as summarize_normative,
+)
 from aguila.domain.scoring import SubcontractorReliabilityScorer
 from aguila.domain.session_engine import (
     compute_session_metrics,
@@ -84,6 +103,7 @@ from aguila.domain.session_engine import (
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,100}$")
 AUTHORIZED_REVIEW_ROLES = {"QUALITY_LEAD", "SITE_MANAGER"}
 DEFAULT_SITE_ID = "OBRA-LOS-CASTANOS"
+MAX_PHOTOS_PER_TURN = 4
 
 
 @dataclass(frozen=True)
@@ -94,11 +114,17 @@ class AppSettings:
     evidence_dir: Path = Path("data/evidence")
     protocols_path: Path = Path("config/inspection_protocols.yaml")
     contracts_path: Path = Path("config/subcontractor_contracts.yaml")
+    normative_checks_path: Path = Path("config/normative_checks.yaml")
+    playbooks_path: Path = Path("config/remediation_playbooks.yaml")
+    # Obra de la demo (Gantt y presupuesto ficticios de la Hack 2026 CChC). Opcional.
+    obra_path: Path = Path("config/obra_demo.yaml")
     seed_fixture_path: Path = Path("data/fixtures/seed_inspections.json")
     frontend_dist_dir: Path = Path("frontend/dist")
     offline_mode: bool = True
     seed_on_startup: bool = True
     development: bool = False
+    # Solo para la muestra local aislada. No se carga desde la API ni el entorno.
+    demo_at: datetime | None = None
     site_id: str = DEFAULT_SITE_ID
     db_engine: str = "sqlite"
     database_url: str = field(default="", repr=False)
@@ -120,6 +146,13 @@ class AppSettings:
             contracts_path=Path(
                 os.getenv("AGUILA_CONTRACTS_PATH", "config/subcontractor_contracts.yaml")
             ),
+            normative_checks_path=Path(
+                os.getenv("AGUILA_NORMATIVE_CHECKS_PATH", "config/normative_checks.yaml")
+            ),
+            playbooks_path=Path(
+                os.getenv("AGUILA_PLAYBOOKS_PATH", "config/remediation_playbooks.yaml")
+            ),
+            obra_path=Path(os.getenv("AGUILA_OBRA_PATH", "config/obra_demo.yaml")),
             seed_fixture_path=Path(
                 os.getenv("AGUILA_SEED_FIXTURE_PATH", "data/fixtures/seed_inspections.json")
             ),
@@ -177,6 +210,16 @@ class CreateReportRequest(BaseModel):
     actor_id: str = Field(default="inspector_terreno", min_length=1)
 
 
+class RemediationChoiceRequest(BaseModel):
+    """Elección humana de una solución propuesta por el agente."""
+
+    option_id: str = Field(min_length=1, max_length=80)
+    actor_id: str = Field(min_length=1, max_length=120)
+    actor_role: str = Field(min_length=1, max_length=40)
+    rationale: str = Field(default="", max_length=500)
+    start_at: datetime | None = None
+
+
 class ReceptionReportRequest(BaseModel):
     unit_id: str | None = None
 
@@ -188,6 +231,12 @@ def create_app(
 ) -> FastAPI:
     """Construye la aplicación FastAPI modular de Águila 2.0 (Rev. 3)."""
     cfg = settings or AppSettings.from_env()
+
+    def remediation_now() -> datetime:
+        if cfg.development and cfg.demo_at is not None:
+            return cfg.demo_at
+        return datetime.now(timezone.utc)
+
     proto_res = load_inspection_protocols(cfg.protocols_path)
     contracts_res = load_subcontractor_contracts(cfg.contracts_path)
 
@@ -244,9 +293,36 @@ def create_app(
         offline_mode=cfg.offline_mode,
     )
     vlm_analyzer: VlmAnalyzer = analyzer or DeterministicOfflineAnalyzer()
+    visual_service = VisualEvidenceService()
     scorer = SubcontractorReliabilityScorer()
     normative_catalog = NormativeCatalog.from_migrations_dir(Path("supabase/migrations"))
     agent_service = ConversationalAgentService(catalog=normative_catalog)
+    # Entrecruce normativo por paso: si falta o es inválido, la inspección sigue sin él.
+    checks_res = load_normative_checks(cfg.normative_checks_path)
+    normative_checks_cfg = checks_res.value
+    normative_errors = list(checks_res.errors)
+    if normative_checks_cfg is not None:
+        absent = missing_rules(normative_checks_cfg, normative_catalog)
+        if absent:
+            normative_errors.append(f"Reglas del entrecruce sin catálogo: {', '.join(absent)}")
+    checks_version = normative_checks_cfg.checks_version if normative_checks_cfg else None
+    # Obra de la demo: si falta o es inválida, el agente sigue sin contexto de Gantt.
+    obra_cfg = None
+    obra_error: str | None = None
+    if cfg.obra_path.is_file():
+        try:
+            obra_cfg = load_obra(cfg.obra_path)
+        except ValueError as exc:
+            obra_error = str(exc)
+    remediation_service = RemediationAgentService(
+        RemediationPlanner(
+            load_playbooks(cfg.playbooks_path),
+            obra=ObraContexto(obra_cfg) if obra_cfg else None,
+            # Demo: fines de semana cuentan como día hábil. Despliegue real: jornada del YAML.
+            demo_dias_habiles=cfg.development
+            and os.getenv("AGUILA_DEMO_DIAS_HABILES", "true").lower() == "true",
+        )
+    )
     hub = _WebSocketHub()
 
     app = FastAPI(title="Águila 2.0 API Core (Rev. 3)", version="2.1.0")
@@ -410,19 +486,37 @@ def create_app(
                 protocols.globals.notified_channel_default if protocols else None
             ),
             "config_errors": proto_res.errors + contracts_res.errors,
+            "normative_checks_errors": normative_errors,
+            "obra_demo": (
+                {"nombre": obra_cfg.nombre, "fecha_corte": obra_cfg.fecha_corte, "ficticia": obra_cfg.ficticio}
+                if obra_cfg
+                else None
+            ),
+            "obra_demo_error": obra_error,
             "external_network": (
                 "ONLINE_TELEGRAM"
                 if tg_state["enabled"]
                 else ("OFFLINE" if dispatcher.offline_mode else "ONLINE_SIMULATED")
             ),
             "telegram_status": tg_state,
-            "vlm_mode": "OFFLINE_DETERMINISTIC",
+            "vlm_mode": (
+                "VISUAL_REMOTE_CONFIGURED"
+                if visual_service.enabled and visual_service.url and visual_service.model
+                else "VISUAL_REMOTE_UNAVAILABLE"
+                if visual_service.enabled
+                else "OFFLINE_DETERMINISTIC"
+            ),
             "outbox_depth": storage.outbox_depth(),
         }
 
     @app.get("/api/v1/protocols")
     async def get_protocols() -> dict[str, Any]:
-        return _require_protocols().model_dump()
+        # El entrecruce normativo viaja con los protocolos para quedar disponible offline.
+        return {
+            **_require_protocols().model_dump(),
+            "normative_checks": step_check_catalog(normative_checks_cfg, normative_catalog),
+            "normative_exam": exam_envelope(checks_version),
+        }
 
     @app.get("/api/v1/contracts")
     async def get_contracts(
@@ -618,8 +712,10 @@ def create_app(
         reference_id: str = Form(default="", max_length=100),
         exception_authorized_by: str = Form(default=""),
         observation_id: str = Form(default=""),
+        normative_inputs: str = Form(default="", max_length=8000),
         audio: UploadFile | None = File(default=None),
         photo: UploadFile | None = File(default=None),
+        extra_photos: list[UploadFile] | None = File(default=None),
     ) -> JSONResponse:
         """Evalúa un control esperado con idempotencia estricta y validación de evidencia."""
         if not cfg.development:
@@ -637,9 +733,24 @@ def create_app(
         step = find_step(proto, inst.room_code, inst.step_code)
         if step is None:
             raise HTTPException(status_code=500, detail="Paso de protocolo inconsistente.")
+        try:
+            rule_inputs = parse_rule_inputs(normative_inputs)
+            # Se valida antes de tocar evidencia; el resultado final se calcula más abajo.
+            evaluate_normative_step(normative_checks_cfg, normative_catalog, inst.step_code, rule_inputs)
+        except ValueError as exc:
+            raise HTTPException(422, f"Entrecruce normativo inválido: {exc}") from exc
 
         audio_bytes = await audio.read() if audio is not None else b""
         photo_bytes = await photo.read() if photo is not None else b""
+        extra_photo_files = list(extra_photos or [])
+        total_uploaded_photos = (1 if photo_bytes else 0) + len(extra_photo_files)
+        if total_uploaded_photos > MAX_PHOTOS_PER_TURN:
+            raise HTTPException(status_code=422, detail=f"Máximo {MAX_PHOTOS_PER_TURN} fotos por control.")
+        extra_photo_bytes: list[bytes] = []
+        for ef in extra_photo_files:
+            eb = await ef.read()
+            if eb:
+                extra_photo_bytes.append(eb)
 
         if local_comparison:
             needs_reference = local_comparison != "NO_REFERENCE"
@@ -666,10 +777,18 @@ def create_app(
             ensure_ascii=False,
         )
         hasher.update(meta_canon.encode("utf-8"))
+        if rule_inputs:
+            hasher.update(
+                json.dumps(
+                    {k: v.model_dump() for k, v in rule_inputs.items()}, sort_keys=True
+                ).encode("utf-8")
+            )
         if local_comparison:
             hasher.update(json.dumps([local_comparison, reference_id]).encode())
         hasher.update(audio_bytes)
         hasher.update(photo_bytes)
+        for eb in extra_photo_bytes:
+            hasher.update(eb)
         content_sha256 = hasher.hexdigest()
 
         prev = storage.lookup_idempotency(op_id)
@@ -692,6 +811,7 @@ def create_app(
         evidence_ids: list[str] = []
         ai_indication: dict[str, object] = {}
         photo_quality_dict: dict[str, object] | None = None
+        photo_rejected = False
         acoustic_result_dict: dict[str, object] | None = None
         detected_acoustic = acoustic_classification
 
@@ -738,7 +858,8 @@ def create_app(
                 )
                 photo_quality_dict = pq.model_dump()
                 ai_indication["photo_quality"] = photo_quality_dict
-                if not pq.is_acceptable:
+                photo_rejected = not pq.is_acceptable
+                if photo_rejected and outcome != "CONFORMANT" and not (outcome == "OBSERVED" and inspector_text.strip()):
                     resp_bad = {
                         "saved_evidence_ids": evidence_ids,
                         "photo_quality": photo_quality_dict,
@@ -779,33 +900,135 @@ def create_app(
                         resp_bad["control_state"] = "INCOMPLETE"
                     return JSONResponse(status_code=422, content=resp_bad)
 
-                inst_hash = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:10]
-                inst_slug = f"{re.sub(r'[^A-Za-z0-9_-]', '_', instance_id)[:40]}_{inst_hash}"
-                photo_file_id = f"{inst_slug}_p{attempt_no:02d}"
-                saved_jpg = vault.save_jpeg(photo_file_id, photo_bytes)
-                storage.record_evidence_blob(
-                    evidence_id=saved_jpg.file_id,
-                    kind="PHOTO",
-                    file_path=str(saved_jpg.path),
-                    sha256=saved_jpg.sha256,
-                    size_bytes=saved_jpg.size_bytes,
-                    quality_dict=photo_quality_dict,
-                    captured_by=actor_id,
-                    captured_at_local=captured_ts,
-                    instance_id=instance_id,
-                )
-                provided_kinds.add("PHOTO")
-                evidence_urls["PHOTO"] = saved_jpg.relative_url
-                evidence_ids.append(saved_jpg.file_id)
+                if not photo_rejected:
+                    inst_hash = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:10]
+                    inst_slug = f"{re.sub(r'[^A-Za-z0-9_-]', '_', instance_id)[:40]}_{inst_hash}"
+                    photo_file_id = f"{inst_slug}_p{attempt_no:02d}"
+                    saved_jpg = vault.save_jpeg(photo_file_id, photo_bytes)
+                    storage.record_evidence_blob(
+                        evidence_id=saved_jpg.file_id,
+                        kind="PHOTO",
+                        file_path=str(saved_jpg.path),
+                        sha256=saved_jpg.sha256,
+                        size_bytes=saved_jpg.size_bytes,
+                        quality_dict=photo_quality_dict,
+                        captured_by=actor_id,
+                        captured_at_local=captured_ts,
+                        instance_id=instance_id,
+                    )
+                    provided_kinds.add("PHOTO")
+                    evidence_urls["PHOTO"] = saved_jpg.relative_url
+                    evidence_ids.append(saved_jpg.file_id)
             except HTTPException:
                 raise
             except Exception as exc:  # noqa: BLE001 — validación explícita foto
                 raise HTTPException(status_code=422, detail=f"Foto inválida: {exc}") from exc
 
+        extra_valid_bytes: list[bytes] = []
+        if extra_photo_bytes:
+            inst_hash = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:10]
+            inst_slug = f"{re.sub(r'[^A-Za-z0-9_-]', '_', instance_id)[:40]}_{inst_hash}"
+            for idx, eb in enumerate(extra_photo_bytes, start=2):
+                try:
+                    epq = evaluate_photo_quality(
+                        eb,
+                        min_sharpness=proto.globals.min_sharpness_laplacian,
+                        min_brightness=proto.globals.min_brightness,
+                        max_brightness=proto.globals.max_brightness,
+                    )
+                except Exception:  # noqa: BLE001 — omitir extra corrupta sin perder principal
+                    continue
+                if not epq.is_acceptable:
+                    continue
+                extra_file_id = f"{inst_slug}_p{attempt_no:02d}_x{idx}"
+                saved_extra = vault.save_jpeg(extra_file_id, eb)
+                storage.record_evidence_blob(
+                    evidence_id=saved_extra.file_id,
+                    kind="PHOTO",
+                    file_path=str(saved_extra.path),
+                    sha256=saved_extra.sha256,
+                    size_bytes=saved_extra.size_bytes,
+                    quality_dict=epq.model_dump(),
+                    captured_by=actor_id,
+                    captured_at_local=captured_ts,
+                    instance_id=instance_id,
+                )
+                provided_kinds.add("PHOTO")
+                evidence_urls[f"PHOTO_{idx}"] = saved_extra.relative_url
+                evidence_ids.append(saved_extra.file_id)
+                extra_valid_bytes.append(eb)
+
         if physical_confirmed:
             provided_kinds.add("PHYSICAL_CONFIRM")
 
+        # Examen normativo de referencia: solo cuando el control se evalúa de verdad.
+        normative_results = [] if outcome == "NOT_APPLICABLE" else list(inst.normative_checks)
+        if outcome not in ("NOT_APPLICABLE", "DEFERRED"):
+            normative_results = evaluate_normative_step(
+                normative_checks_cfg, normative_catalog, inst.step_code, rule_inputs
+            )
+            if normative_results:
+                ai_indication["normative_checks"] = normative_results
+
+        # La calidad técnica no es validez semántica ni cumplimiento.
+        visual_assessment = None
+        visual_blockers: list[str] = []
+        if outcome == "OBSERVED" and photo_bytes and not photo_rejected and visual_service.enabled:
+            # Advisory only. An unavailable model must never suppress the inspector's finding.
+            applicable = {r["rule_id"] for r in normative_results if r["outcome"] != "NO_APLICA"}
+            refs = [r for r in step_check_catalog(normative_checks_cfg, normative_catalog).get(inst.step_code, [])
+                    if r["rule_id"] in applicable]
+            visual_assessment = await visual_service.evaluate(
+                photo_bytes, step, refs, extra_photos=extra_valid_bytes or None
+            )
+            ai_indication["visual_assessment"] = visual_assessment
+        if outcome == "CONFORMANT":
+            visual_blockers.extend(normative_blockers(normative_results))
+            if "PHOTO" in step.required_evidence:
+                if not physical_confirmed:
+                    visual_blockers.append("Confirma personalmente el elemento, las pruebas y los criterios aplicables.")
+                if not normative_results or normative_checks_cfg is None or len(normative_results) != len(normative_checks_cfg.steps.get(inst.step_code, [])):
+                    visual_blockers.append("Catálogo normativo incompleto o no disponible; requiere revisión.")
+                elif all(r["outcome"] == "NO_APLICA" for r in normative_results):
+                    visual_blockers.append("Ninguna regla declarada aplicable; revisa la aplicabilidad del control.")
+                semantic_photo = photo_bytes if not photo_rejected else b""
+                if not semantic_photo and not photo_rejected and evidence_urls.get("PHOTO"):
+                    # Revalidar evidencia previa; solo rutas locales generadas por la bóveda.
+                    try:
+                        photo_id = evidence_urls["PHOTO"].rsplit("/", 1)[-1].removesuffix(".jpg")
+                        semantic_photo = vault.resolve_safe_path(photo_id).read_bytes()
+                        prior_quality = evaluate_photo_quality(semantic_photo, min_sharpness=proto.globals.min_sharpness_laplacian,
+                            min_brightness=proto.globals.min_brightness, max_brightness=proto.globals.max_brightness)
+                        if not prior_quality.is_acceptable:
+                            semantic_photo = b""
+                    except (ValueError, OSError):
+                        semantic_photo = b""
+                if not semantic_photo:
+                    visual_blockers.append("Foto insuficiente; repite la captura. " + (
+                        "; ".join(str(issue) for issue in (photo_quality_dict or {}).get("issues", []))
+                    ))
+                elif visual_service.enabled:
+                    # Incluir solamente las reglas asociadas al control y declaradas aplicables.
+                    applicable = {r["rule_id"] for r in normative_results if r["outcome"] != "NO_APLICA"}
+                    refs = [r for r in step_check_catalog(normative_checks_cfg, normative_catalog).get(inst.step_code, [])
+                            if r["rule_id"] in applicable]
+                    visual_assessment = await visual_service.evaluate(semantic_photo, step, refs)
+                    if visual_assessment["status"] != "VISIBLE_NO_FINDING":
+                        visual_blockers.append(visual_assessment["summary"])
+                else:
+                    visual_assessment = unavailable("Modo manual: conformidad registrada por el inspector, no por visión IA.")
+                if visual_assessment is not None:
+                    ai_indication["visual_assessment"] = visual_assessment
+            if visual_blockers:
+                ai_indication["conformity_blockers"] = visual_blockers
+
+        # No silenciar un hallazgo informado aunque la fotografía sea rechazada.
+        # Al contar evidencia, una captura nueva rechazada no puede reemplazar la evidencia anterior.
         missing, missing_msg = missing_evidence_prompt(step, provided_kinds)
+        if photo_rejected:
+            missing_msg = "Foto insuficiente; repite la captura. " + "; ".join(
+                str(issue) for issue in (photo_quality_dict or {}).get("issues", [])
+            )
         effective_state: ControlState = outcome
         is_applicable = inst.is_applicable
         na_reason = inst.na_reason
@@ -841,12 +1064,19 @@ def create_app(
                 else:
                     effective_state = "INCOMPLETE"
                 agent_message = missing_msg or "Falta evidencia obligatoria."
+            elif outcome == "OBSERVED" and photo_rejected:
+                effective_state = "INCOMPLETE"
+                agent_message = missing_msg or "Hallazgo registrado; falta evidencia suficiente."
+            elif outcome == "CONFORMANT" and visual_blockers:
+                effective_state = "INCOMPLETE"
+                agent_message = "Control pendiente: " + " ".join(visual_blockers)
             else:
                 effective_state = outcome if outcome in ("CONFORMANT", "OBSERVED") else "INCOMPLETE"
                 agent_message = (
-                    "Control registrado como conforme."
+                    "Conformidad registrada por el inspector; no constituye certificación normativa."
                     if effective_state == "CONFORMANT"
-                    else "Control registrado como observado."
+                    else "Control registrado como observado." if effective_state == "OBSERVED"
+                    else "Control pendiente de evidencia o revisión."
                 )
 
             if should_create_obs:
@@ -893,8 +1123,9 @@ def create_app(
                     session_id=session_id,
                     instance_id=instance_id,
                     review_status="PENDING_REVIEW",
-                    evidence_pending=bool(missing),
+                    evidence_pending=bool(missing) or photo_rejected,
                     contract_match_verified=matched_contract is not None,
+                    normative_checks=normative_results,
                 )
                 created_obs, obs_created = storage.insert_observation_atomic(
                     record=obs_record,
@@ -921,6 +1152,7 @@ def create_app(
                 "latest_attempt_id": attempt_id,
                 "deferred_reason": deferred_reason,
                 "exception_authorized_by": exception_authorized_by.strip() or inst.exception_authorized_by,
+                "normative_checks": normative_results,
                 "updated_at": now_iso,
             }
         )
@@ -949,6 +1181,10 @@ def create_app(
             "photo_quality": photo_quality_dict,
             "control": updated_inst.model_dump(),
             "observation": created_obs.model_dump() if created_obs else None,
+            "normative_checks": normative_results,
+            "normative_exam": exam_envelope(checks_version) if normative_results else None,
+            "visual_assessment": visual_assessment,
+            "conformity_blockers": visual_blockers,
             "metrics": snapshot["metrics"],
             "next_control": snapshot["next_control"],
             "omitted_controls": snapshot["omitted_controls"],
@@ -1009,9 +1245,25 @@ def create_app(
                 "contract_verified": o.contract_match_verified,
                 "contract_code": o.contract_code if o.contract_match_verified else None,
                 "clause_ref": o.clause_ref if o.contract_match_verified else None,
+                "normative_checks": o.normative_checks,
+                "normative_review": o.normative_review,
             }
             for o in observations
         ]
+        normative_exam = [
+            {
+                "instance_id": c.instance_id,
+                "room_code": c.room_code,
+                "room_label": c.room_label,
+                "step_code": c.step_code,
+                "title": c.title,
+                "control_state": c.control_state,
+                "checks": c.normative_checks,
+            }
+            for c in controls
+            if c.normative_checks
+        ]
+        all_checks = [chk for item in normative_exam for chk in item["checks"]]
 
         report = InspectionReportVersion(
             report_id=report_id,
@@ -1036,6 +1288,9 @@ def create_app(
             ),
             delivery_status=delivery_status,
             created_at=now_iso,
+            normative_exam=normative_exam,
+            normative_summary=summarize_normative(all_checks) if all_checks else {},
+            normative_notice=exam_envelope(checks_version)["notice"] if all_checks else None,
         )
         request_hash = hashlib.sha256(options.model_dump_json().encode()).hexdigest()
         # Clientes anteriores sin op_id: reutilizar la misma versión si el contenido no cambió.
@@ -1130,8 +1385,15 @@ def create_app(
                 if (o.session_id in sessions if o.session_id else o.site_id == site_id)
             ]
             assignments = [a for a in assignments if a.site_id == site_id]
+        normative_pending = [
+            o for o in pending_review
+            if o.normative_review is None
+            and any(c.get("outcome") in ("NO_CUMPLE", "REQUIERE_REVISION") for c in o.normative_checks)
+        ]
         return {
             "site_assignments": [a.model_dump() for a in assignments],
+            "normative_exam": exam_envelope(checks_version),
+            "normative_pending_count": len(normative_pending),
             "reports_count": len(reports),
             "pending_review_count": len(pending_review),
             "reports": [r.model_dump() for r in reports],
@@ -1190,10 +1452,16 @@ def create_app(
                     min_brightness=proto.globals.min_brightness,
                     max_brightness=proto.globals.max_brightness,
                 )
-                saved = vault.save_jpeg(f"{observation_id}_before", raw_photo)
-                evidence_before_url = saved.relative_url
+                if photo_quality.is_acceptable:
+                    saved = vault.save_jpeg(f"{observation_id}_before", raw_photo)
+                    evidence_before_url = saved.relative_url
             except Exception as exc:  # noqa: BLE001
                 raise HTTPException(status_code=422, detail=f"Foto inválida: {exc}") from exc
+
+        visual_assessment = None
+        if evidence_before_url and visual_service.enabled:
+            refs = step_check_catalog(normative_checks_cfg, normative_catalog).get(step_code, [])
+            visual_assessment = await visual_service.evaluate(raw_photo, step, refs)
 
         evaluation = vlm_analyzer.evaluate_finding(
             step=step,
@@ -1201,7 +1469,7 @@ def create_app(
             acoustic_classification=acoustic_classification,
             photo_quality=photo_quality,
         )
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = remediation_now().isoformat()
         obs = ObservationRecord(
             site_id=site_id,
             observation_id=observation_id,
@@ -1216,6 +1484,7 @@ def create_app(
             severity=step.severity,
             status="OPEN",
             summary=evaluation.summary,
+            evidence_pending="PHOTO" in step.required_evidence and not bool(evidence_before_url),
             recommended_action=step.remediation_template,
             evidence_before_url=evidence_before_url,
             acoustic_classification=acoustic_classification,
@@ -1253,6 +1522,7 @@ def create_app(
                 "recipient_warning": None if assignment else "Falta asignar encargado",
                 "photo_quality": photo_quality.model_dump() if photo_quality else None,
                 "vlm_evaluation": evaluation.model_dump(),
+                "visual_assessment": visual_assessment,
                 "observation": stored.model_dump(),
             },
         )
@@ -1292,7 +1562,11 @@ def create_app(
                 min_brightness=proto.globals.min_brightness,
                 max_brightness=proto.globals.max_brightness,
             )
-            saved = vault.save_jpeg(f"{observation_id}_after", raw_photo)
+            # Una foto rechazada no ocupa el nombre inmutable de la evidencia.
+            # Cada foto aceptada conserva su propia identidad y permite nuevas verificaciones.
+            # Keep the temporary path short even with long Windows profile paths.
+            key = hashlib.sha256(observation_id.encode() + b"\0" + raw_photo).hexdigest()[:32]
+            saved = vault.save_jpeg(f"after_{key}", raw_photo) if quality.is_acceptable else None
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=422, detail=f"Foto de cierre inválida: {exc}") from exc
 
@@ -1301,11 +1575,16 @@ def create_app(
             photo_quality=quality,
             has_before_photo=bool(existing.evidence_before_url),
         )
+        if not quality.is_acceptable and verification.approved:
+            verification = verification.model_copy(update={
+                "approved": False, "confidence": 0.0,
+                "notes": "Foto posterior insuficiente; repite la captura."
+            })
         updated = storage.update_observation_closure(
             observation_id=observation_id,
             new_status="CLOSURE_SUBMITTED" if verification.approved else "REJECTED_CLOSURE",
             review_status="CLOSURE_EVIDENCE_ATTACHED" if verification.approved else "PENDING_REVIEW",
-            evidence_after_url=saved.relative_url,
+            evidence_after_url=saved.relative_url if saved else existing.evidence_after_url,
             closure_note=closure_note,
             closed_at=None,
         )
@@ -1370,6 +1649,109 @@ def create_app(
             "observation": updated.model_dump(),
         }
 
+    # --- Agente de soluciones y planificación (humano en el ciclo) ---
+
+    def _remediation_context(observation_id: str) -> tuple[ObservationRecord, Any]:
+        obs = storage.get_observation(observation_id)
+        if obs is None:
+            raise HTTPException(status_code=404, detail="Observación no encontrada.")
+        step = find_step(protocols, obs.room_code, obs.step_code) if protocols else None
+        return obs, step
+
+    @app.get("/api/v1/observations/{observation_id}/remediation/options")
+    async def get_remediation_options(
+        observation_id: str, start_at: datetime | None = Query(default=None)
+    ) -> dict[str, Any]:
+        """Propone 2-3 soluciones. No decide: una persona autorizada debe elegir."""
+        obs, step = _remediation_context(observation_id)
+        proposal = await remediation_service.propose(
+            obs, step, start_at or remediation_now()
+        )
+        return {
+            "proposal": proposal.model_dump(),
+            "decision": obs.remediation_decision,
+        }
+
+    @app.post("/api/v1/observations/{observation_id}/remediation/plan")
+    async def choose_remediation_option(
+        request: Request,
+        observation_id: str,
+        payload: RemediationChoiceRequest,
+        x_actor_role: str | None = Depends(trusted_role),
+    ) -> dict[str, Any]:
+        """Registra la opción que eligió una persona y devuelve recursos, presupuesto y plazos."""
+        if not cfg.development:
+            payload.actor_id = request.state.account["actor_id"]
+            payload.actor_role = request.state.account["role"]
+        if payload.actor_role not in AUTHORIZED_REVIEW_ROLES or (
+            x_actor_role is not None and x_actor_role not in AUTHORIZED_REVIEW_ROLES
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Solo QUALITY_LEAD o SITE_MANAGER pueden elegir la solución de un hallazgo.",
+            )
+        obs, step = _remediation_context(observation_id)
+        try:
+            plan, engine = await remediation_service.plan(
+                obs, step, payload.option_id, payload.start_at or remediation_now()
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=422, detail="Opción de solución no válida.") from exc
+        decision = RemediationDecision(
+            option_id=payload.option_id,
+            chosen_by=payload.actor_id,
+            chosen_role=payload.actor_role,
+            chosen_at=remediation_now().isoformat(),
+            rationale=payload.rationale,
+            engine=engine,  # type: ignore[arg-type]
+            plan=plan,
+        )
+        updated = storage.record_remediation_decision(observation_id, decision.model_dump())
+        assert updated is not None
+        await hub.broadcast({"type": "observation.updated", "observation": updated.model_dump()})
+        return {"decision": decision.model_dump(), "observation": updated.model_dump()}
+
+    @app.get("/api/v1/observations/{observation_id}/remediation/plan")
+    async def get_remediation_plan(observation_id: str) -> dict[str, Any]:
+        obs, _ = _remediation_context(observation_id)
+        if not obs.remediation_decision:
+            raise HTTPException(status_code=404, detail="Aún no se elige una solución.")
+        return {"decision": obs.remediation_decision}
+
+    @app.post("/api/v1/observations/{observation_id}/normative-review")
+    async def review_observation_normative(
+        request: Request,
+        observation_id: str,
+        payload: NormativeReviewDecision,
+        x_actor_role: str | None = Depends(trusted_role),
+    ) -> dict[str, Any]:
+        """Un humano autorizado confirma o descarta la sugerencia del examen normativo."""
+        if not cfg.development:
+            payload.actor_id = request.state.account["actor_id"]
+            payload.actor_role = request.state.account["role"]
+        if payload.actor_role not in AUTHORIZED_REVIEW_ROLES or (
+            x_actor_role is not None and x_actor_role not in AUTHORIZED_REVIEW_ROLES
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Solo QUALITY_LEAD o SITE_MANAGER revisan el examen normativo.",
+            )
+        current = storage.get_observation(observation_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Observación no encontrada.")
+        if not current.normative_checks:
+            raise HTTPException(status_code=422, detail="El hallazgo no tiene examen normativo.")
+        updated = storage.record_normative_review(
+            observation_id=observation_id,
+            decision=payload.decision,
+            actor_id=payload.actor_id,
+            rationale=payload.rationale,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Observación no encontrada.")
+        await hub.broadcast({"type": "observation.normative_reviewed", "observation": updated.model_dump()})
+        return {"observation": updated.model_dump(), "normative_exam": exam_envelope(checks_version)}
+
     @app.get("/api/v1/evidence/{file_id}.{ext}")
     async def get_evidence(file_id: str, ext: str) -> FileResponse:
         try:
@@ -1407,7 +1789,10 @@ def create_app(
 
     @app.get("/api/v1/agent/status")
     async def get_agent_status() -> dict[str, Any]:
-        return agent_service.status()
+        return {
+            **agent_service.status(),
+            "image_model": visual_service.model if visual_service.enabled and visual_service.url else None,
+        }
 
     @app.post("/api/v1/agent/turn")
     async def post_agent_turn(
@@ -1415,13 +1800,20 @@ def create_app(
         session_id: str = Form(default=""),
         instance_id: str = Form(default=""),
         photo_status: str = Form(default=""),
+        photo: UploadFile | None = File(default=None),
+        photos: list[UploadFile] | None = File(default=None),
         tap_comparison: str = Form(default=""),
+        tap_summary: str = Form(default=""),
         audio: UploadFile | None = File(default=None),
     ) -> dict[str, Any]:
+        encoded_images: list[str] = []
+        active = None
         state_summary: dict[str, Any] = {
             "photo_status": photo_status,
             "tap_comparison": tap_comparison,
         }
+        if tap_summary.strip():
+            state_summary["tap_summary"] = tap_summary.strip()[:500]
         if session_id:
             session = storage.get_session(session_id)
             if session is not None:
@@ -1449,6 +1841,31 @@ def create_app(
                             "tolerance_ref": active.tolerance_ref,
                         }
                     )
+        uploaded_photos: list[UploadFile] = []
+        if photo is not None:
+            uploaded_photos.append(photo)
+        if photos:
+            uploaded_photos.extend(photos)
+        if len(uploaded_photos) > MAX_PHOTOS_PER_TURN:
+            raise HTTPException(422, f"Máximo {MAX_PHOTOS_PER_TURN} fotos por consulta.")
+        if uploaded_photos:
+            if not instance_id or active is None or active.instance_id != instance_id:
+                raise HTTPException(422, "La foto requiere el control exacto de la visita.")
+            if not (visual_service.enabled and visual_service.model and visual_service.url):
+                raise HTTPException(503, "Visión no habilitada. No se envió la foto al modelo.")
+            raw_photos: list[bytes] = []
+            for p_file in uploaded_photos:
+                raw = await p_file.read(153601)
+                if len(raw) > 153600:
+                    raise HTTPException(413, "La foto supera 150 KiB.")
+                if not check_chat_photo(raw, _require_protocols().globals):
+                    raise HTTPException(422, "Foto insuficiente. Repite la captura con buena luz y enfoque.")
+                raw_photos.append(raw)
+            max_dim = 768 if len(raw_photos) > 1 else 1280
+            encoded_images = [clean_image(r, max_dim=max_dim) for r in raw_photos]
+            state_summary["photo_status"] = (
+                "ATTACHED" if len(encoded_images) == 1 else f"ATTACHED_{len(encoded_images)}"
+            )
         audio_bytes = await audio.read() if audio is not None else None
         filename = (audio.filename or "voice.webm") if audio is not None else "voice.webm"
         result = await agent_service.handle_turn(
@@ -1456,7 +1873,15 @@ def create_app(
             audio_bytes=audio_bytes,
             audio_filename=filename,
             state_summary=state_summary,
+            images=encoded_images or None,
+            image_model=visual_service.model if encoded_images else None,
         )
+        if encoded_images and not result.image_model:
+            # Never interpret a failed photo question as a command to mutate the visit.
+            return result.model_copy(update={
+                "speech_reply": "No se pudo analizar la foto. Reintenta o continúa la revisión manual.",
+                "action": "NONE", "args": {}, "requires_confirmation": False,
+            }).model_dump()
         return result.model_dump()
 
     @app.post("/api/v1/reports/reception")
@@ -1488,13 +1913,17 @@ def create_app(
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
+        no_cache_headers = {"Cache-Control": "no-cache, no-store, must-revalidate"}
+
         @app.get("/{full_path:path}")
         async def serve_spa(full_path: str) -> FileResponse:
             if full_path.startswith(("api/", "ws/")):
                 raise HTTPException(status_code=404, detail="Ruta API no encontrada.")
             candidate = (dist_dir / full_path).resolve()
             if full_path and dist_dir in candidate.parents and candidate.is_file():
+                if full_path == "sw.js":
+                    return FileResponse(path=candidate, headers=no_cache_headers)
                 return FileResponse(path=candidate)
-            return FileResponse(path=dist_dir / "index.html")
+            return FileResponse(path=dist_dir / "index.html", headers=no_cache_headers)
 
     return app

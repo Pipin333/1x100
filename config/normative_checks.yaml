@@ -1,0 +1,199 @@
+# Entrecruce normativo por paso de inspección (examen normativo de referencia).
+#
+# Cada paso del protocolo (config/inspection_protocols.yaml) lista las reglas del
+# catálogo normativo (supabase/migrations/*_normativa_*.sql + criterios CDT) que el
+# inspector puede contrastar en terreno. Las reglas siguen en BORRADOR: el sistema
+# solo sugiere "cumple / no cumple / requiere revisión" y un humano aprueba.
+#
+# measures: valores que el inspector mide e ingresa. Los límites se escriben en la
+# misma unidad que se le pide al inspector (sin conversiones ocultas).
+#   comparator: min    -> cumple si valor >= limit
+#               max    -> cumple si valor <= limit
+#               range  -> cumple si limit <= valor <= limit_max
+#               target -> la norma fija un valor sin tolerancia publicada: igual al
+#                         límite cumple; distinto queda "requiere revisión" (nunca
+#                         "no cumple" automático, porque no hay tolerancia escrita).
+# parte_visual: lo que la regla exige y no se mide (p. ej. superficie
+# antideslizante). Si existe, "cumple" baja a "requiere revisión" hasta que un
+# humano lo verifique.
+# Una regla con método distinto de "medicion" (visual, documental o mixta) nunca
+# entrega "cumple" automático: como máximo "requiere revisión".
+checks_version: "0.1.0-borrador"
+
+steps:
+  CERAMICA_ADHERENCIA:
+    - rule_id: CDT-CER-01
+      guia: "Oquedad: la define el golpe acústico (tolerancia 0). Mide la ceja entre palmetas del piso."
+      measures:
+        - key: ceja_mm
+          label: "Ceja máxima entre palmetas contiguas del piso"
+          unit: mm
+          comparator: max
+          limit: 1
+
+  BANO_ACCESIBLE:
+    - rule_id: OGUC-A21
+      guia: "Mide cada barra de apoyo: diámetro con pie de metro, largo y altura desde piso terminado. No se infiere el anclaje desde la foto."
+      parte_visual: "superficie antideslizante de las barras"
+      measures:
+        - key: diametro_barra_cm
+          label: "Diámetro de la barra"
+          unit: cm
+          comparator: min
+          limit: 3.5
+        - key: largo_barra_m
+          label: "Largo de la barra"
+          unit: m
+          comparator: min
+          limit: 0.60
+        - key: altura_barra_m
+          label: "Altura de la barra desde piso terminado"
+          unit: m
+          comparator: target
+          limit: 0.75
+    - rule_id: OGUC-A14
+      guia: "Mide el vano y el paso libre con la puerta abierta en 90°."
+      parte_visual: "si abre hacia dentro, que no invada el área de giro de 1,50 m"
+      measures:
+        - key: vano_puerta_m
+          label: "Vano de la puerta"
+          unit: m
+          comparator: min
+          limit: 0.90
+        - key: paso_libre_puerta_m
+          label: "Paso libre de la puerta"
+          unit: m
+          comparator: min
+          limit: 0.80
+    - rule_id: OGUC-A22
+      guia: "Mide desde el muro al eje del inodoro, y desde ese eje a la barra abatible del lado de transferencia."
+      measures:
+        - key: eje_inodoro_muro_m
+          label: "Eje del inodoro al muro"
+          unit: m
+          comparator: target
+          limit: 0.40
+        - key: barra_abatible_eje_m
+          label: "Barra abatible al eje del inodoro"
+          unit: m
+          comparator: target
+          limit: 0.40
+    - rule_id: OGUC-A27
+      guia: "Mide la altura de los accesorios del inodoro (portarrollo, accionamiento) desde piso terminado."
+      measures:
+        - key: altura_accesorio_inodoro_m
+          label: "Altura del accesorio del inodoro"
+          unit: m
+          comparator: range
+          limit: 0.40
+          limit_max: 0.80
+
+  ELECTRICIDAD_ZONA_HUMEDA:
+    # Las tres reglas son mixtas o documentales: el resultado máximo es "requiere
+    # revisión" (o "no aplica"); nunca "cumple" automático. Sin medidas: RIC-E01
+    # advierte que no hay una distancia universal para los volúmenes del baño.
+    - rule_id: RIC-E01
+      guia: "Solo observa: ¿hay interruptores o enchufes cerca de la tina, ducha o lavamanos? Fotografía su ubicación de lejos. El volumen eléctrico lo confirma un instalador autorizado."
+    - rule_id: RIC-E02
+      guia: "Si la etiqueta del equipo se lee sin tocarlo, fotografía el grado IP. Una tapa no acredita IP; la ficha la revisa un profesional."
+    - rule_id: RIC-L17
+      guia: "Fotografía las luminarias sobre o cerca de la tina o ducha. No desmontes la luminaria: IP, tensión y diferencial no se infieren desde la foto."
+
+  SELLO_SILICONA_TINA:
+    - rule_id: CDT-SEL-01
+      guia: "Revisa que el cordón sea continuo y adherido en ambos bordes, sin fisuras ni desprendimientos."
+
+  PENDIENTE_DESAGUE:
+    - rule_id: RIDAA-R09
+      guia: "Si el sifón es visible, mide la carga del cierre hidráulico. Si está oculto o integrado, marca solo lo que veas."
+      measures:
+        - key: cierre_hidraulico_mm
+          label: "Carga del cierre hidráulico (sello de agua)"
+          unit: mm
+          comparator: min
+          limit: 50
+    - rule_id: RIDAA-R10
+      guia: "Confirma que la pileta de piso exigida por el proyecto exista y esté conectada."
+
+  CUBIERTA_Y_SELLO_LAVAPLATOS:
+    - rule_id: CDT-SEL-01
+      guia: "Revisa el sello perimetral del lavaplatos: continuo, adherido y sin luces."
+
+  CERAMICA_MURO_COCINA:
+    - rule_id: CDT-CER-01
+      guia: "En muro rige la tolerancia 0 de oquedad (golpe acústico); la ceja de 1 mm es para pavimentos."
+
+  DIFERENCIAL_Y_ROTULACION:
+    - rule_id: RIC-E03
+      guia: "Lee la sensibilidad en la etiqueta del diferencial. La acreditación del circuito es documental."
+      measures:
+        - key: sensibilidad_ma
+          label: "Sensibilidad del diferencial (según etiqueta)"
+          unit: mA
+          comparator: max
+          limit: 30
+    - rule_id: RIC-E04
+      guia: "Confirma que el tablero no esté dentro de baño, dormitorio, lavadero, clóset ni lugar de difícil acceso."
+
+  PUERTAS_VENTANAS_Y_PINTURA:
+    - rule_id: OGUC-H01
+      guia: "Mide de piso terminado a cielo en el punto representativo del recinto (excepciones bajo vigas)."
+      measures:
+        - key: altura_piso_cielo_m
+          label: "Altura piso a cielo"
+          unit: m
+          comparator: min
+          limit: 2.30
+    - rule_id: CDT-PIN-01
+      guia: "Observa perpendicular a 1 m con luz definitiva y mide el defecto más grande."
+      measures:
+        - key: defecto_espesor_mm
+          label: "Espesor del mayor defecto de pintura"
+          unit: mm
+          comparator: max
+          limit: 1
+        - key: defecto_largo_mm
+          label: "Largo del mayor defecto de pintura"
+          unit: mm
+          comparator: max
+          limit: 5
+    - rule_id: OGUC-S13
+      guia: "Solo si es puerta de escape. Mide la hoja, no el vano. Si es salida de escalera en piso de salida, el mínimo es 0,90 m."
+      measures:
+        - key: ancho_hoja_m
+          label: "Ancho nominal de la hoja"
+          unit: m
+          comparator: min
+          limit: 0.85
+    - rule_id: OGUC-S14
+      guia: "Solo si es puerta de escape."
+      measures:
+        - key: alto_puerta_m
+          label: "Alto de la puerta"
+          unit: m
+          comparator: min
+          limit: 2.0
+    - rule_id: OGUC-S15
+      guia: "Solo si es puerta de escape con mecanismo de apertura o antipánico."
+      measures:
+        - key: altura_mecanismo_m
+          label: "Altura del mecanismo desde el piso"
+          unit: m
+          comparator: target
+          limit: 0.95
+    - rule_id: OGUC-S16
+      guia: "Solo si es puerta de escape."
+      measures:
+        - key: ancho_libre_m
+          label: "Ancho libre de salida"
+          unit: m
+          comparator: min
+          limit: 0.80
+    - rule_id: OGUC-S17
+      guia: "Solo si es puerta o vano de escape. Es el espesor horizontal del umbral, no su altura."
+      measures:
+        - key: umbral_espesor_m
+          label: "Espesor horizontal del umbral"
+          unit: m
+          comparator: max
+          limit: 0.60

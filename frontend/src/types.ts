@@ -38,11 +38,64 @@ export interface StepDef {
   remediation_template: string;
 }
 
+export type NormativeOutcome = "CUMPLE" | "NO_CUMPLE" | "REQUIERE_REVISION" | "NO_APLICA";
+
+export interface NormativeMeasureSpec {
+  key: string;
+  label: string;
+  unit: string;
+  comparator: "min" | "max" | "target" | "range";
+  limit: number;
+  limit_max?: number | null;
+}
+
+/** Regla del catálogo que se contrasta en un paso (examen normativo de referencia). */
+export interface NormativeCheckDef {
+  rule_id: string;
+  revision: number;
+  source_id: string;
+  article: string;
+  metodo: string;
+  aplica_si: string;
+  requisito: string;
+  evidencia_requerida: string;
+  is_draft: boolean;
+  guia: string;
+  parte_visual?: string;
+  measures: NormativeMeasureSpec[];
+}
+
+export interface NormativeCheckResult {
+  rule_id: string;
+  revision: number;
+  source_id: string;
+  article: string;
+  metodo: string;
+  requisito: string;
+  outcome: NormativeOutcome;
+  outcome_label: string;
+  motivo: string;
+  measures: Array<NormativeMeasureSpec & { value: number | null; ok: boolean | null; detail: string }>;
+  is_suggestion: boolean;
+  is_draft: boolean;
+}
+
+/** Lo que el inspector informa por regla: si aplica y sus medidas (texto tal como lo escribió). */
+export type NormativeInputs = Record<string, { aplica: boolean; valores: Record<string, string> }>;
+
+export interface NormativeExamEnvelope {
+  label: string;
+  notice: string;
+  checks_version: string | null;
+}
+
 export interface ProtocolsPayload {
   protocol_version: string;
   project_name: string;
   site_assignments: Record<string, SiteAssignment>;
   rooms: Record<string, { room_name: string; steps: StepDef[] }>;
+  normative_checks?: Record<string, NormativeCheckDef[]>;
+  normative_exam?: NormativeExamEnvelope;
 }
 
 export interface ControlInstance {
@@ -66,6 +119,7 @@ export interface ControlInstance {
   provided_evidence: EvidenceKind[];
   evidence_urls: Record<string, string>;
   deferred_reason: string;
+  normative_checks?: NormativeCheckResult[];
 }
 
 export interface SessionMetrics {
@@ -107,6 +161,14 @@ export interface Observation {
   reviewed_by: string | null;
   review_decision_note: string;
   delivery_status: string;
+  normative_checks?: NormativeCheckResult[];
+  normative_review?: {
+    decision: "CONFIRMA" | "DESCARTA";
+    actor_id: string;
+    rationale: string;
+    reviewed_at: string;
+  } | null;
+  remediation_decision?: RemediationDecision | null;
 }
 
 export interface ReportVersion {
@@ -152,10 +214,22 @@ export interface ReportVersion {
     contract_verified: boolean;
     contract_code: string | null;
     clause_ref: string | null;
+    normative_checks?: NormativeCheckResult[];
   }>;
   scope_limitation_note: string;
   delivery_status: string;
   created_at: string;
+  normative_exam?: Array<{
+    instance_id: string;
+    room_code: string;
+    room_label?: string | null;
+    step_code: string;
+    title: string;
+    control_state: string;
+    checks: NormativeCheckResult[];
+  }>;
+  normative_summary?: Partial<Record<NormativeOutcome, number>>;
+  normative_notice?: string | null;
 }
 
 export interface DashboardUnitCard {
@@ -275,10 +349,144 @@ export interface QueuedOperation {
   payload: Record<string, string | boolean | string[] | InspectionPlan>;
   audio_blob?: Blob;
   photo_blob?: Blob;
+  extra_photo_blobs?: Blob[];
   captured_at_local: string;
   seq?: number;
   sync_state: SyncState;
   last_error?: string;
   attempts?: number;
   retry_at?: number;
+}
+
+// --- Agente de soluciones y planificación (estimados de referencia) ---
+
+export interface RemediationOptionSummary {
+  costo_total_clp: number;
+  duracion_horas_trabajo: number;
+  termino_estimado: string;
+  cumple_plazo_contractual: boolean | null;
+  holgura_horas: number | null;
+}
+
+export interface RemediationOption {
+  option_id: string;
+  titulo: string;
+  descripcion: string;
+  cuando_conviene: string;
+  riesgos: string[];
+  recomendada: boolean;
+  justificacion: string;
+  resumen: RemediationOptionSummary;
+}
+
+export interface RemediationProposal {
+  observation_id: string;
+  hallazgo_tipo: string;
+  fuente: "PLAYBOOK" | "PLANTILLA_GENERICA";
+  opciones: RemediationOption[];
+  recomendacion_id: string;
+  motivo_recomendacion: string;
+  plazo_contractual_vence: string | null;
+  aviso: string;
+  engine: "REMOTE_LLM" | "DETERMINISTIC_FALLBACK";
+  contexto_obra?: ContextoObra | null;
+}
+
+/** Cruce del hallazgo con el Gantt y el presupuesto de la obra (ficticia, Hack CChC). */
+export interface ContextoObra {
+  obra: string;
+  obra_ficticia: boolean;
+  fecha_corte: string;
+  spi_corte: number | null;
+  unidad: string;
+  piso: number;
+  actividad: {
+    edt: string;
+    nombre: string;
+    inicio: string;
+    fin: string;
+    holgura_dh: number;
+    ruta_critica: boolean;
+    avance_plan_pct: number;
+    avance_real_pct: number;
+  };
+  hito_siguiente: { edt: string; nombre: string; fecha: string } | null;
+  partida: { codigo: string; descripcion: string; unidad: string; pu_uf: number; pu_clp: number } | null;
+  impacto: string;
+  impactos: {
+    option_id: string;
+    dias_obra: number;
+    cabe_en_holgura: boolean | null;
+    atraso_potencial_dh: number | null;
+    superficie_m2: number | null;
+    valor_contrato_superficie_clp: number | null;
+    texto: string;
+  }[];
+  aviso: string;
+}
+
+export interface RemediationLine {
+  tipo: "HUMANO" | "TECNICO" | "INFRAESTRUCTURA";
+  descripcion: string;
+  unidad: string;
+  cantidad: number;
+  precio_unitario_clp: number;
+  subtotal_clp: number;
+}
+
+export interface RemediationTask {
+  tarea_id: string;
+  nombre: string;
+  recurso: string;
+  tipo: "TRABAJO" | "ESPERA";
+  horas: number;
+  inicio: string;
+  termino: string;
+  depende_de: string[];
+}
+
+export interface RemediationPlan {
+  observation_id: string;
+  option_id: string;
+  titulo: string;
+  resumen: string;
+  recursos: {
+    humanos: RemediationLine[];
+    tecnicos: RemediationLine[];
+    infraestructura: RemediationLine[];
+  };
+  presupuesto: {
+    moneda: string;
+    partidas: RemediationLine[];
+    costo_directo_clp: number;
+    gastos_generales_pct: number;
+    gastos_generales_clp: number;
+    contingencia_pct: number;
+    contingencia_clp: number;
+    total_clp: number;
+    cargo_sugerido: string;
+  };
+  programacion: {
+    zona_horaria: string;
+    inicio: string;
+    termino: string;
+    horas_trabajo: number;
+    tareas: RemediationTask[];
+    plazo_contractual_vence: string | null;
+    cumple_plazo_contractual: boolean | null;
+    holgura_horas: number | null;
+    alerta: string | null;
+  };
+  contexto_obra?: ContextoObra | null;
+  aviso: string;
+}
+
+export interface RemediationDecision {
+  option_id: string;
+  chosen_by: string;
+  chosen_role: string;
+  chosen_at: string;
+  rationale: string;
+  engine: "REMOTE_LLM" | "DETERMINISTIC_FALLBACK";
+  plan: RemediationPlan;
 }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -277,6 +277,11 @@ class ObservationRecord(BaseModel):
     reviewed_by: str | None = None
     reviewed_at: str | None = None
     review_decision_note: str = ""
+    # Examen normativo de referencia al momento del hallazgo y su revisión humana.
+    normative_checks: list[dict[str, object]] = Field(default_factory=list)
+    normative_review: dict[str, object] | None = None
+    # Plan de solución elegido por una persona (ver aguila/domain/remediation.py).
+    remediation_decision: dict[str, Any] | None = None
 
 
 class ControlInstance(BaseModel):
@@ -308,6 +313,8 @@ class ControlInstance(BaseModel):
     latest_attempt_id: str | None = None
     deferred_reason: str = ""
     exception_authorized_by: str = ""
+    # Último examen normativo de referencia del control (sugerencias, no dictamen).
+    normative_checks: list[dict[str, object]] = Field(default_factory=list)
     updated_at: str
 
 
@@ -387,6 +394,10 @@ class InspectionReportVersion(BaseModel):
     scope_limitation_note: str
     delivery_status: DeliveryStatus
     created_at: str
+    # Examen normativo de referencia por control (reglas en borrador, no dictamen).
+    normative_exam: list[dict[str, object]] = Field(default_factory=list)
+    normative_summary: dict[str, int] = Field(default_factory=dict)
+    normative_notice: str | None = None
 
 
 class HumanReviewDecision(BaseModel):
@@ -395,6 +406,17 @@ class HumanReviewDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: Literal["APPROVE_CLOSE", "REOPEN"]
+    actor_id: str = Field(min_length=1, max_length=120)
+    actor_role: ActorRole
+    rationale: str = Field(min_length=1, max_length=500)
+
+
+class NormativeReviewDecision(BaseModel):
+    """Decisión humana sobre la sugerencia del examen normativo de un hallazgo."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["CONFIRMA", "DESCARTA"]
     actor_id: str = Field(min_length=1, max_length=120)
     actor_role: ActorRole
     rationale: str = Field(min_length=1, max_length=500)

@@ -1,5 +1,5 @@
 -- Migración 002: protección contra incendios (OGUC).
--- Ejecutar después de oguc_rules_postgres.sql; agrega registros sin sustituir los anteriores.
+-- Ejecutar después de 20261219015400_normativa_oguc_borrador.sql; agrega registros sin sustituir los anteriores.
 -- Extracto aportado: OGUC PROTECCION INCENDIOS.docx, art. 4.3.3, 4.3.14 y 4.3.26.
 -- Contraste BCN consolidada 2026-10-02; verificar aplicabilidad al proyecto y régimen temporal.
 -- Tabla de resistencia: 36 combinaciones; NULL representa guion de la tabla, NO certifica exención.

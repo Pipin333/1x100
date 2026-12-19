@@ -1,4 +1,4 @@
-"""Catálogo normativo offline (84 reglas SQL en borrador + criterios CDT 3ª ed. 2018)."""
+"""Catálogo normativo offline (111 reglas SQL en borrador + criterios CDT 3ª ed. 2018)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CDT_SOURCE_ID = "CDT-2018-ED3"
+
+# Aviso único del examen normativo de referencia (modo demo). Lo usan el endpoint
+# GET /api/v1/normativa/reglas y las citas del copiloto, para que backend y PWA
+# muestren el mismo texto.
+ETIQUETA_EXAMEN_NORMATIVO = "Examen normativo de referencia"
+AVISO_EXAMEN_NORMATIVO = (
+    "EXAMEN NORMATIVO DE REFERENCIA (demo): reglas en borrador de OGUC, RIC "
+    "(electricidad), RIDAA (sanitarias) y accesibilidad DS 50, no validadas por "
+    "un profesional. Son solo referencia: no constituyen dictamen ni certifican "
+    "cumplimiento."
+)
 
 # Expansión determinista de sinónimos y jerga de obra chilena (normalizada sin tildes).
 CHILEAN_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -53,6 +64,12 @@ CHILEAN_SYNONYMS: dict[str, tuple[str, ...]] = {
     ),
     "electricidad": ("seguridad_electrica", "enchufe_interruptor", "tablero_electrico"),
     "ric": ("seguridad_electrica", "RIC-E01", "RIC-E04"),
+    "luminaria": ("luminaria", "luminaria_bano", "centro_iluminacion"),
+    "lampara": ("luminaria", "luminaria_bano", "centro_iluminacion"),
+    "foco": ("luminaria", "luminaria_bano", "centro_iluminacion"),
+    "iluminacion": ("centro_iluminacion", "nivel_iluminacion", "luminaria"),
+    "lux": ("nivel_iluminacion", "lux_emergencia_evacuacion", "lux_emergencia_antipanico"),
+    "emergencia": ("alumbrado_emergencia", "luminaria_emergencia", "autonomia_emergencia"),
     "presion": ("manometro", "RIDAA-R03", "hidraulica"),
     "manometro": ("manometro", "RIDAA-R03"),
     "hidraulica": ("manometro", "RIDAA-R03"),
@@ -141,6 +158,7 @@ class NormativeRule:
     requisito: str
     evidencia_requerida: str
     is_draft: bool = True
+    revision: int = 1
 
 
 def _normalize(text: str) -> str:
@@ -299,6 +317,10 @@ class NormativeCatalog:
                         # Columnas: id, revision, fuente_id, articulo, categoria, objeto,
                         # metodo, aplica_si, requisito, evidencia_requerida
                         rule_id = fields[0].strip()
+                        try:
+                            revision = int(fields[1].strip())
+                        except ValueError:
+                            revision = 1
                         loaded.append(
                             NormativeRule(
                                 rule_id=rule_id,
@@ -311,8 +333,15 @@ class NormativeCatalog:
                                 requisito=fields[8].strip(),
                                 evidencia_requerida=fields[9].strip(),
                                 is_draft=True,
+                                revision=revision,
                             )
                         )
+        # Si una migración posterior agrega una revisión nueva de la misma regla,
+        # vale solo la revisión más alta (la anterior queda 'retirada' en Postgres).
+        ultima: dict[str, int] = {}
+        for rule in loaded:
+            ultima[rule.rule_id] = max(ultima.get(rule.rule_id, 0), rule.revision)
+        loaded = [r for r in loaded if r.revision == ultima[r.rule_id]]
         # Deduplicar conservando orden (CDT al frente para priorizar criterios de terminaciones).
         seen: set[str] = set()
         unique: list[NormativeRule] = []

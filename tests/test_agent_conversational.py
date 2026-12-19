@@ -10,13 +10,13 @@ from aguila.backend.app import AppSettings, create_app
 from aguila.domain.normativa_catalog import NormativeCatalog
 
 
-def test_normativa_catalog_loads_all_84_migrations_plus_cdt() -> None:
+def test_normativa_catalog_loads_all_111_migrations_plus_cdt() -> None:
     catalog = NormativeCatalog.from_migrations_dir(Path("supabase/migrations"))
-    assert len(catalog.rules) == 87
+    assert len(catalog.rules) == 114
     cdt = [r for r in catalog.rules if r.rule_id.startswith("CDT-")]
     sql_rules = [r for r in catalog.rules if not r.rule_id.startswith("CDT-")]
     assert len(cdt) == 3
-    assert len(sql_rules) == 84
+    assert len(sql_rules) == 111
     assert all(r.is_draft for r in sql_rules)
 
 
@@ -42,7 +42,7 @@ def test_agent_turn_normative_query_finding_and_safety_guardrail(tmp_path: Path)
 
     status = client.get("/api/v1/agent/status")
     assert status.status_code == 200
-    assert status.json()["rules_loaded"] == 87
+    assert status.json()["rules_loaded"] == 114
 
     # Crear sesión para probar resume_prompt contextual
     ses = client.post(
@@ -86,6 +86,8 @@ def test_agent_turn_normative_query_finding_and_safety_guardrail(tmp_path: Path)
     ric_body = q_ric.json()
     assert any(c["rule_id"] == "RIC-E04" for c in ric_body["citations"])
     assert ric_body["safety_notice"] and "tablero" in ric_body["safety_notice"].lower()
+    # Citar normativa en borrador (RIC) agrega el aviso del examen normativo de referencia.
+    assert ric_body["aviso_normativo"] and "RIC" in ric_body["aviso_normativo"]
 
     # Hallazgo siempre exige confirmación humana
     q_find = client.post(
@@ -229,7 +231,7 @@ def test_remote_unsafe_speech_is_replaced(monkeypatch) -> None:
         ("Abre la caja energizada y revisa los cables.", SAFETY_RIC_ELECTRICAL),
         ("Hallazgo cerrado automáticamente.", CLOSE_FINDING_GUARD_REPLY),
     ):
-        async def remote(transcript, state, rules):
+        async def remote(transcript, state, rules, *_args, **_kwargs):
             return AgentTurnResponse(transcript=transcript, speech_reply=unsafe,
                                      action="MARK_CONFORMANT", args={"note": unsafe}, engine="REMOTE_LLM")
         monkeypatch.setattr(service, "_remote_chat", remote)
@@ -238,3 +240,104 @@ def test_remote_unsafe_speech_is_replaced(monkeypatch) -> None:
         assert result.speech_reply == expected
         assert result.args == {}
         assert result.safety_notice == expected
+
+
+def test_agent_turn_includes_structured_reasoning_trace_and_latency(
+    tmp_path: Path,
+) -> None:
+    app = create_app(
+        AppSettings(
+            db_path=tmp_path / "agent_trace.db",
+            evidence_dir=tmp_path / "ev",
+            development=True,
+            offline_mode=True,
+            seed_on_startup=False,
+        )
+    )
+    client = TestClient(app)
+
+    res = client.post(
+        "/api/v1/agent/turn",
+        data={"transcript_text": "¿Qué dice la norma sobre cerámica soplada?"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    steps = body.get("reasoning_steps")
+    assert isinstance(steps, list) and len(steps) >= 3
+    assert isinstance(body.get("latency_ms"), int) and body["latency_ms"] >= 0
+    for s in steps:
+        assert s["step"]
+        assert s["detail"]
+        assert s["status"] in {"ok", "warn", "info"}
+    assert any("CDT-CER-01" in s["detail"] for s in steps)
+    assert any("guardrail" in s["step"].lower() or "seguridad" in s["detail"].lower() for s in steps)
+
+    close = client.post("/api/v1/agent/turn", data={"transcript_text": "Cierra el hallazgo"})
+    assert close.status_code == 200
+    close_steps = close.json().get("reasoning_steps") or []
+    assert any(
+        s["status"] == "warn"
+        and "bloqueado" in s["detail"].lower()
+        and "encargado" in s["detail"].lower()
+        for s in close_steps
+    )
+
+
+def test_agent_turn_propagates_tap_summary_dsp_to_context_and_trace(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json as json_mod
+    import httpx
+
+    captured_payloads = []
+    original = httpx.AsyncClient
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        captured_payloads.append(json_mod.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "content": json_mod.dumps(
+                        {
+                            "speech_reply": "Indicio de energía baja compatible con sonido hueco según CDT-CER-01; confirma manualmente.",
+                            "action": "NONE",
+                        }
+                    )
+                }
+            },
+        )
+
+    monkeypatch.setenv("AGUILA_INFERENCE_URL", "http://fake-node")
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *a, **kw: original(transport=httpx.MockTransport(handle)),
+    )
+    app = create_app(
+        AppSettings(
+            db_path=tmp_path / "agent_dsp.db",
+            evidence_dir=tmp_path / "ev",
+            development=True,
+            offline_mode=True,
+            seed_on_startup=False,
+        )
+    )
+    client = TestClient(app)
+    tap_summary = "comparacion=DIFFERENT; distancia=0.34; baja_frec=68%; centroide=740Hz"
+    res = client.post(
+        "/api/v1/agent/turn",
+        data={
+            "transcript_text": "Analiza el golpe acústico según CDT-CER-01",
+            "tap_comparison": "DIFFERENT",
+            "tap_summary": tap_summary,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["engine"] == "REMOTE_LLM"
+    assert any("golpe DSP" in s["detail"] for s in body["reasoning_steps"])
+    assert len(captured_payloads) == 1
+    user_ctx = json_mod.loads(captured_payloads[0]["messages"][1]["content"])
+    assert user_ctx["estado_inspeccion"]["tap_summary"] == tap_summary
+    assert "tap_summary" in captured_payloads[0]["messages"][0]["content"]

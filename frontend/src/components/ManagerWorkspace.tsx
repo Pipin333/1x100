@@ -33,6 +33,7 @@ import {
   isAudioUrl,
   isImageUrl,
 } from "../lib/labels";
+import { NormativeResults } from "./NormativeCheckPanel";
 import type {
   DashboardUnitCard,
   ManagerDashboardData,
@@ -41,6 +42,7 @@ import type {
   ReportVersion,
   SiteAssignment,
 } from "../types";
+import { RemediationPanel } from "./RemediationPanel";
 
 type ManagerSubTab = "resumen" | "hallazgos" | "informes" | "desempeno";
 type UnitFilter = "ALL" | "BLOCKED" | "AWAITING" | "READY";
@@ -74,6 +76,11 @@ interface ManagerWorkspaceProps {
     decision: "APPROVE_CLOSE" | "REOPEN",
     rationale: string
   ) => Promise<boolean>;
+  onNormativeReview: (
+    obsId: string,
+    decision: "CONFIRMA" | "DESCARTA",
+    rationale: string
+  ) => Promise<boolean>;
 }
 
 /**
@@ -98,6 +105,7 @@ export function ManagerWorkspace({
   onSendReportTelegram,
   onAttachClosurePhoto,
   onHumanReview,
+  onNormativeReview,
 }: ManagerWorkspaceProps) {
   const [subTab, setSubTab] = useState<ManagerSubTab>("resumen");
   const [unitFilter, setUnitFilter] = useState<UnitFilter>("ALL");
@@ -893,12 +901,73 @@ export function ManagerWorkspace({
                           </div>
                         )}
 
+                        {!!obs.normative_checks?.length && (
+                          <div className="norm-review">
+                            <NormativeResults
+                              checks={obs.normative_checks}
+                              notice={protocols?.normative_exam?.notice ?? null}
+                              title="Examen normativo de referencia (sugerencia)"
+                            />
+                            {obs.normative_review ? (
+                              <p className="muted-text">
+                                <strong>
+                                  {obs.normative_review.decision === "CONFIRMA"
+                                    ? "Sugerencia confirmada"
+                                    : "Sugerencia descartada"}
+                                </strong>{" "}
+                                por {obs.normative_review.actor_id}:{" "}
+                                {obs.normative_review.rationale}
+                              </p>
+                            ) : (
+                              <div className="thumb-decisions">
+                                <button
+                                  type="button"
+                                  className="btn btn-compact"
+                                  onClick={() =>
+                                    onNormativeReview(
+                                      obs.observation_id,
+                                      "CONFIRMA",
+                                      (reviewNote[obs.observation_id] ?? "").trim() ||
+                                        "Sugerencia normativa revisada y confirmada."
+                                    )
+                                  }
+                                >
+                                  <CheckCircle2 size={16} />
+                                  Confirmar sugerencia
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-compact"
+                                  onClick={() =>
+                                    onNormativeReview(
+                                      obs.observation_id,
+                                      "DESCARTA",
+                                      (reviewNote[obs.observation_id] ?? "").trim() ||
+                                        "Sugerencia normativa descartada tras revisión."
+                                    )
+                                  }
+                                >
+                                  <RotateCcw size={16} />
+                                  Descartar sugerencia
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {obs.contract_match_verified && (
                           <div className="contract-box">
                             <strong>Referencia contractual:</strong>{" "}
                             {obs.contract_code} · Cláusula {obs.clause_ref}
                           </div>
                         )}
+
+                        <RemediationPanel
+                          observationId={obs.observation_id}
+                          online={online}
+                          actorName={assignment?.manager_name ?? "Encargado Obra"}
+                          existingDecision={obs.remediation_decision}
+                        />
 
                         <div className="compare-grid">
                           <div className="compare-slot">
@@ -1290,6 +1359,27 @@ export function ManagerWorkspace({
                               ))}
                             </ul>
                           </div>
+                        )}
+
+                        {!!rep.normative_exam?.length && (
+                          <details style={{ marginTop: 12 }}>
+                            <summary>
+                              Examen normativo de referencia ·{" "}
+                              {rep.normative_summary?.NO_CUMPLE ?? 0} no cumple ·{" "}
+                              {rep.normative_summary?.REQUIERE_REVISION ?? 0} requiere revisión ·{" "}
+                              {rep.normative_summary?.CUMPLE ?? 0} cumple
+                            </summary>
+                            {rep.normative_notice && (
+                              <p className="norm-notice">{rep.normative_notice}</p>
+                            )}
+                            {rep.normative_exam.map((item) => (
+                              <NormativeResults
+                                key={item.instance_id}
+                                checks={item.checks}
+                                title={`${item.room_label || formatRoomName(item.room_code, protocols)} · ${item.title}`}
+                              />
+                            ))}
+                          </details>
                         )}
 
                         {rep.plan && (

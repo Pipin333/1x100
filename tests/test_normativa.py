@@ -1,4 +1,5 @@
-"""Catálogo normativo OGUC: solo lectura, borradores solo en demo ficticia."""
+"""Catálogo normativo (OGUC, RIC, RIDAA, DS 50): solo lectura, borradores solo en el
+examen normativo de referencia (modo demo)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from aguila.domain.normativa_catalog import INSERT_RE, NormativeCatalog, _parse_sql_tuples
 from aguila.backend.normativa import (
     AVISO_DEMO,
     SQL_REGLAS_BORRADOR_DEMO,
@@ -24,6 +26,12 @@ MIGRACIONES = REPO_ROOT / "supabase/migrations"
 MIGRACION = MIGRACIONES / "20261219015400_normativa_oguc_borrador.sql"
 # Todas las fuentes del catálogo (OGUC, RIC, RIDAA...) comparten el esquema normativa.
 MIGRACIONES_NORMATIVA = sorted(MIGRACIONES.glob("*_normativa_*.sql"))
+# Las migraciones de correcciones pueden ajustar metadatos y retirar revisiones; el resto
+# solo agrega borradores.
+MIGRACIONES_CORRECCIONES = [m for m in MIGRACIONES_NORMATIVA if "_normativa_correcciones_" in m.name]
+MIGRACIONES_SOLO_AGREGAN = [
+    m for m in MIGRACIONES_NORMATIVA[1:] if m not in MIGRACIONES_CORRECCIONES
+]
 
 
 class _FakeCursor:
@@ -74,7 +82,7 @@ def test_migraciones_oguc_en_orden():
     assert len(nombres) >= 3
 
 
-@pytest.mark.parametrize("migracion", MIGRACIONES_NORMATIVA[1:], ids=lambda m: m.name)
+@pytest.mark.parametrize("migracion", MIGRACIONES_SOLO_AGREGAN, ids=lambda m: m.name)
 def test_migraciones_posteriores_solo_agregan_borradores(migracion: Path):
     sql = migracion.read_text(encoding="utf-8")
     assert not re.search(r"\b(UPDATE|DELETE|DROP|ALTER|TRUNCATE)\b", sql, re.IGNORECASE)
@@ -86,6 +94,53 @@ def test_migraciones_posteriores_solo_agregan_borradores(migracion: Path):
     vistas = re.findall(r"CREATE OR REPLACE VIEW (normativa\.\w+)", sql)
     if vistas:
         assert sql.count("normativa.reglas_operativas") >= len(vistas)
+
+
+@pytest.mark.parametrize("migracion", MIGRACIONES_CORRECCIONES, ids=lambda m: m.name)
+def test_migraciones_correcciones_no_validan_ni_borran(migracion: Path):
+    sql = migracion.read_text(encoding="utf-8")
+    sin_comentarios = re.sub(r"--[^\n]*", "", sql)
+    assert not re.search(r"\b(DELETE|DROP|ALTER|TRUNCATE)\b", sin_comentarios, re.IGNORECASE)
+    assert "'validada'" not in sin_comentarios
+    # Los UPDATE sobre reglas solo pueden retirar revisiones en borrador.
+    for update in re.findall(r"UPDATE\s+normativa\.reglas\b.*?;", sin_comentarios, re.I | re.S):
+        assert "estado = 'retirada'" in update and "estado = 'borrador'" in update
+
+
+def test_ric11_con_fecha_de_vigencia():
+    sql = "\n".join(m.read_text(encoding="utf-8") for m in MIGRACIONES_CORRECCIONES)
+    assert "33.877" in sql and "DATE '2021-07-12'" in sql
+    assert "WHERE id = 'RIC11-SEC-2026-12-19'" in sql
+    ric04 = next(stmt for stmt in sql.split("UPDATE normativa.fuentes")
+                 if "WHERE id = 'RIC04-SEC-2026-12-19'" in stmt)
+    assert "33.877 de 30-12-2020" in ric04
+    assert "resolución pendiente" not in ric04
+    assert "RIC10-SEC" not in sql  # RIC N°10 sigue con la fecha de consulta
+
+
+def test_catalogo_usa_ultima_revision_de_oguc_a21():
+    regla = NormativeCatalog.from_migrations_dir(MIGRACIONES).get("OGUC-A21")
+    assert regla is not None and regla.revision == 2
+    from aguila.backend.agent import _to_citation
+
+    cita = _to_citation(regla)
+    assert "pendiente de interpretación profesional" in cita.snippet
+    assert "diámetro entre 3,5 cm y de un largo mínimo de 0,60 m" in cita.snippet
+    assert "sin máximo" not in regla.requisito
+    assert "mínimo 3,5 cm" not in regla.requisito
+    assert "incompleto" not in regla.requisito
+
+
+def test_encabezados_nombran_migraciones_del_repo():
+    for migracion in MIGRACIONES_NORMATIVA:
+        sql = migracion.read_text(encoding="utf-8")
+        assert "_postgres.sql" not in sql, migracion.name
+
+
+def test_aviso_demo_es_examen_normativo():
+    for fuente in ("OGUC", "RIC", "RIDAA", "DS 50"):
+        assert fuente in AVISO_DEMO
+    assert "referencia" in AVISO_DEMO.lower() and "dictamen" in AVISO_DEMO.lower()
 
 
 def test_modo_operativo_usa_solo_vista_validada_y_parametros():
@@ -104,6 +159,7 @@ def test_modo_demo_marca_ficticia():
     out = consultar_reglas(conn, ["lavamanos"], "demo")
     assert conn.log[0][0] == SQL_REGLAS_BORRADOR_DEMO
     assert out["ficticia"] is True and out["aviso"] == AVISO_DEMO
+    assert out["etiqueta"] == "Examen normativo de referencia"
     assert out["reglas"][0]["estado"] == "borrador"
 
 
@@ -159,6 +215,9 @@ def test_integracion_postgres(request):
     try:
         demo = consultar_reglas(conn, ["bano_accesible", "lavamanos", "inodoro"], "demo")
         assert {r["id"] for r in demo["reglas"]} >= {"OGUC-A13", "OGUC-A15", "OGUC-A17"}
+        barras = [r for r in demo["reglas"] if r["id"] == "OGUC-A21"]
+        assert [r["revision"] for r in barras] == [2]
+        assert "pendiente de interpretación profesional" in barras[0]["requisito"]
         operativa = consultar_reglas(conn, ["bano_accesible"], "operativa")
         assert operativa["reglas"] == []  # nada validado todavía
         demo_nuevas = consultar_reglas(conn, ["muro_cortafuego", "puerta_escape"], "demo")
@@ -178,3 +237,30 @@ def test_integracion_postgres(request):
     finally:
         conn.rollback()
         conn.close()
+
+
+def test_reglas_no_se_duplican_entre_migraciones():
+    """Ninguna migración vuelve a insertar un (id, revisión) ya cargado (p. ej. RIC-E02, RIC-E04)."""
+    vistos: dict[tuple[str, str], str] = {}
+    for migracion in MIGRACIONES_NORMATIVA:
+        sql = migracion.read_text(encoding="utf-8")
+        filas = [f for b in INSERT_RE.finditer(sql) for f in _parse_sql_tuples(b.group(1))]
+        for fila in filas:
+            clave = (fila[0].strip(), fila[1].strip())
+            assert clave not in vistos, f"{clave} en {migracion.name} y {vistos[clave]}"
+            vistos[clave] = migracion.name
+
+
+def test_ric_iluminacion_carga_27_borradores_sin_tocar_ric_e():
+    migracion = MIGRACIONES / "20261219223500_normativa_ric_iluminacion_borrador.sql"
+    sql = migracion.read_text(encoding="utf-8")
+    assert "('RIC-E0" not in sql  # no reinserta RIC-E01..E07
+    catalogo = NormativeCatalog.from_migrations_dir(MIGRACIONES)
+    nuevas = [r for r in catalogo.rules if r.rule_id.startswith("RIC-L")]
+    assert [r.rule_id for r in nuevas] == [f"RIC-L{n:02d}" for n in range(1, 28)]
+    assert all(r.is_draft and r.revision == 1 for r in nuevas)
+    assert {r.source_id for r in nuevas} == {
+        "RIC08-SEC-2026-12-19", "RIC10-SEC-2026-12-19", "RIC11-SEC-2026-12-19", "RIC19-SEC-2026-12-19",
+    }
+    # Ninguna es de medición pura: el examen nunca puede sugerir "cumple" con ellas.
+    assert {r.metodo for r in nuevas} <= {"mixta", "documental", "visual"}

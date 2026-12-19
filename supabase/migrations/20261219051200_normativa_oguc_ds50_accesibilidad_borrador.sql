@@ -3,7 +3,7 @@
 -- Referencia: OGUC consolidada al 2026-10-02, artículo 4.1.7 numeral 6.
 -- https://www.bcn.cl/leychile/navegar?idNorma=8201&idVersion=2026-10-02
 -- https://www.bcn.cl/leychile/navegar?idNorma=1088117
--- Ejecutar después de oguc_rules_postgres.sql. Reutiliza reglas OGUC-A13 a A19.
+-- Ejecutar después de 20261219015400_normativa_oguc_borrador.sql. Reutiliza reglas OGUC-A13 a A19.
 -- No sobrescribe ni duplica reglas anteriores. Refuerzos pre-cierre son control de proyecto.
 -- Todas las reglas nuevas son borradores; validar profesionalmente antes de uso.
 BEGIN;

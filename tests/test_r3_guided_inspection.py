@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import wave
 from pathlib import Path
 
@@ -121,11 +122,11 @@ def test_r3_visit_without_defects_zero_evaluated_and_not_applicable(tmp_path: Pa
         assert s_resp.status_code == 201
         snap = s_resp.json()
         # Cero evaluados -> "Sin base de cálculo".
-        assert snap["metrics"]["applicable_a"] == 7
+        assert snap["metrics"]["applicable_a"] == 9
         assert snap["metrics"]["evaluated_e"] == 0
         assert snap["metrics"]["compliance_label"] == "Sin base de cálculo"
 
-        # Marcar 1 control como NOT_APPLICABLE justificado -> sale de A (6 aplicables, 1 NA).
+        # Marcar 1 control como NOT_APPLICABLE justificado -> sale de A (8 aplicables, 1 NA).
         controls = snap["controls"]
         na_ctrl = next(c for c in controls if c["step_code"] == "CERAMICA_MURO_COCINA")
         r_na = client.post(
@@ -133,10 +134,11 @@ def test_r3_visit_without_defects_zero_evaluated_and_not_applicable(tmp_path: Pa
             data={"op_id": "op_na_01", "outcome": "NOT_APPLICABLE", "reason": "Cocina abierta sin cerámica en muro"},
         )
         assert r_na.status_code == 201
-        assert r_na.json()["metrics"]["applicable_a"] == 6
+        assert r_na.json()["metrics"]["applicable_a"] == 8
         assert r_na.json()["metrics"]["not_applicable_na"] == 1
 
-        # Evaluar los 6 restantes como CONFORMANT (visita sin defectos se conserva completa).
+        # Conformidad: atestación personal + mediciones requeridas, nunca solo foto.
+        definitions = client.get("/api/v1/protocols").json()["normative_checks"]
         for idx, ctrl in enumerate(controls):
             if ctrl["instance_id"] == na_ctrl["instance_id"]:
                 continue
@@ -148,15 +150,20 @@ def test_r3_visit_without_defects_zero_evaluated_and_not_applicable(tmp_path: Pa
                 data={
                     "op_id": f"op_ok_{idx:02d}",
                     "outcome": "CONFORMANT",
-                    "physical_confirmed": "true" if "PHYSICAL_CONFIRM" in ctrl["required_evidence"] else "false",
+                    "physical_confirmed": "true",
+                    "normative_inputs": json.dumps({
+                        rule["rule_id"]: {"aplica": True, "valores": {
+                            m["key"]: m["limit"] for m in rule["measures"]
+                        }} for rule in definitions[ctrl["step_code"]]
+                    }),
                 },
                 files=files,
             )
             assert r.status_code == 201
 
         final_snap = client.get("/api/v1/sessions/ses_clean_01").json()
-        assert final_snap["metrics"]["applicable_a"] == 6
-        assert final_snap["metrics"]["conformant_c"] == 6
+        assert final_snap["metrics"]["applicable_a"] == 8
+        assert final_snap["metrics"]["conformant_c"] == 8
         assert final_snap["metrics"]["observed_o"] == 0
         assert final_snap["metrics"]["completeness_pct"] == 100.0
         assert final_snap["metrics"]["compliance_pct"] == 100.0
@@ -287,7 +294,7 @@ def test_r3_missing_manager_missing_contract_and_human_review_rbac(tmp_path: Pat
             data={"closure_note": "Sello reaplicado."},
             files={"photo": ("after.jpg", sharp, "image/jpeg")},
         )
-        assert c_resp.status_code == 200
+        assert c_resp.status_code == 200, c_resp.text
         assert c_resp.json()["auto_closed"] is False
         assert c_resp.json()["observation"]["review_status"] == "CLOSURE_EVIDENCE_ATTACHED"
 

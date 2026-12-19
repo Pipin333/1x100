@@ -1,5 +1,7 @@
 """Guion de la demo: un hallazgo en el piso de un baño, desde la inspección hasta el cierre.
 
+Incluye el agente de soluciones: propone opciones, el encargado elige y se arma el plan.
+
 Usa la foto real del piso de porcelanato en ``data/demo/bano/``. El sonido hueco es
 simulado (WAV sintético) y así se declara en pantalla: la foto no muestra un defecto.
 
@@ -31,7 +33,9 @@ DEMO_DIR = REPO_ROOT / "data" / "demo" / "bano"
 FOTO_ANTES = DEMO_DIR / "antes_marcada.jpg"
 FOTO_DESPUES = DEMO_DIR / "piso_bano_real.jpg"
 
-UNIT_ID = "DEPTO-402"
+# Piso 3 de la obra B de la Hack 2026 CChC (Condominio Parque Los Boldos, ficticio):
+# sus terminaciones van en ruta crítica, así el agente muestra el impacto en el Gantt.
+UNIT_ID = "DEPTO-302"
 ROOM_CODE = "BANO_PRINCIPAL"
 STEP_CODE = "CERAMICA_ADHERENCIA"
 NOTA_INSPECTOR = "Palmeta de piso frente a los cubículos suena hueca al golpe."
@@ -69,11 +73,13 @@ def _cliente(url: str | None) -> Iterator[Any]:
     with tempfile.TemporaryDirectory() as tmp:
         settings = AppSettings(
             development=True,
+            demo_at=datetime.fromisoformat("2027-11-02T09:00:00-03:00"),
             db_path=Path(tmp) / "demo.db",
             evidence_dir=Path(tmp) / "evidence",
             protocols_path=REPO_ROOT / "config" / "inspection_protocols.yaml",
             contracts_path=REPO_ROOT / "config" / "subcontractor_contracts.yaml",
             seed_fixture_path=REPO_ROOT / "data" / "fixtures" / "seed_inspections.json",
+            obra_path=REPO_ROOT / "config" / "obra_demo.yaml",
             offline_mode=True,
             seed_on_startup=True,
         )
@@ -132,6 +138,41 @@ def run_demo(url: str | None = None, observation_id: str | None = None, verbose:
         say(f"   Plazo de corrección: {obs['sla_hours']} h (vence {plazo.astimezone(chile_tz):%d-%m-%Y %H:%M} hora de Chile)")
         say(f"   Unidad: {creado['unit_handover_status']} · aviso: {obs['delivery_status']}")
 
+        say("\n3b) Agente de soluciones (estimados de referencia, datos de ejemplo)")
+        propuesta = _ok(client.get(f"/api/v1/observations/{obs_id}/remediation/options"))["proposal"]
+        for o in propuesta["opciones"]:
+            marca = "★" if o["recomendada"] else "·"
+            plazo_ok = {True: "en plazo", False: "fuera de plazo", None: "sin plazo"}[
+                o["resumen"]["cumple_plazo_contractual"]
+            ]
+            say(f"   {marca} {o['titulo']} — ${o['resumen']['costo_total_clp']:,} · {plazo_ok}".replace(",", "."))
+        say(f"   Recomendación: {propuesta['motivo_recomendacion']}")
+        obra = propuesta.get("contexto_obra")
+        if obra:
+            say(f"   Obra (ficticia, Hack CChC): {obra['impacto']}")
+            for imp in obra["impactos"]:
+                say(f"     - {imp['texto']}")
+        eleccion = _ok(
+            client.post(
+                f"/api/v1/observations/{obs_id}/remediation/plan",
+                headers={"X-Actor-Role": "SITE_MANAGER"},
+                json={
+                    "option_id": propuesta["recomendacion_id"],
+                    "actor_id": "Rodrigo Morales (Jefe de Terreno)",
+                    "actor_role": "SITE_MANAGER",
+                    "rationale": "Elegida por el encargado en la demo.",
+                },
+            )
+        )["decision"]
+        plan = eleccion["plan"]
+        say(f"   Elegida por persona: {plan['titulo']}")
+        say(f"   Recursos: {len(plan['recursos']['humanos'])} humanos, {len(plan['recursos']['tecnicos'])} técnicos, "
+            f"{len(plan['recursos']['infraestructura'])} de infraestructura")
+        say(f"   Presupuesto estimado: ${plan['presupuesto']['total_clp']:,}".replace(",", "."))
+        say(f"   Programación: {len(plan['programacion']['tareas'])} tareas, término {plan['programacion']['termino']}")
+        if plan["programacion"]["alerta"]:
+            say(f"   Alerta: {plan['programacion']['alerta']}")
+
         say("\n4a) Evidencia de cierre (foto antes/después — no cierra sola)")
         evidencia_cierre = _ok(
             client.post(
@@ -179,6 +220,8 @@ def run_demo(url: str | None = None, observation_id: str | None = None, verbose:
         "tap": tap,
         "created": creado,
         "deadline": plazo.isoformat(),
+        "proposal": propuesta,
+        "remediation": eleccion,
         "closure_evidence": evidencia_cierre,
         "closure": cierre,
         "scorecard": card,

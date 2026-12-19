@@ -4,8 +4,8 @@ import { InspectorWorkspace } from "./components/InspectorWorkspace";
 import { ManagerWorkspace } from "./components/ManagerWorkspace";
 import { AppHeader, RoleGate, type AppRole } from "./components/RoleSelector";
 import { planInstanceId, type InspectionPlan } from "./lib/planRooms";
-import { compare } from "./lib/tapSpectrum";
-import { recordTap3Seconds, type TapCaptureResult } from "./lib/audioTap";
+import { compare, compareDistance } from "./lib/tapSpectrum";
+import { recordTap, type TapCaptureResult } from "./lib/audioTap";
 import {
   selectOfflineStore,
   enqueueOp,
@@ -23,7 +23,9 @@ import {
 import { formatEvidenceKind, formatPhotoIssues } from "./lib/labels";
 import { processAndCheckPhoto, type ClientPhotoCheck } from "./lib/photoCheck";
 import { speakSpanish, stopSpeaking } from "./lib/voice";
+import { evaluateStep, serializeInputs } from "./lib/normativeCheck";
 import type {
+  NormativeInputs,
   ControlInstance,
   ManagerDashboardData,
   Observation,
@@ -36,6 +38,7 @@ import type {
 
 import type { Identity } from "./AccessGate";
 const ROLE_STORAGE_KEY = "aguila_role_v1";
+const MAX_PHOTOS_PER_CONTROL = 4;
 
 function readSavedRole(): AppRole | null {
   try {
@@ -82,7 +85,7 @@ export default function App({
   } | null>(null);
 
   // Formulario nueva sesión (Inspector)
-  const [unitId, setUnitId] = useState("DEPTO-402");
+  const [unitId, setUnitId] = useState("DEPTO-302");
   const [inspectorId, setInspectorId] = useState(identity.actor_id ?? "Felipe Riquelme");
   const [selectedRooms, setSelectedRooms] = useState<string[]>(["BANO_PRINCIPAL"]);
 
@@ -91,8 +94,10 @@ export default function App({
   const [reasonText, setReasonText] = useState("");
   const [physicalConfirmed, setPhysicalConfirmed] = useState(false);
   const [tapCapture, setTapCapture] = useState<TapCaptureResult | null>(null);
-  const [photoCheck, setPhotoCheck] = useState<ClientPhotoCheck | null>(null);
+  const [photoChecks, setPhotoChecks] = useState<ClientPhotoCheck[]>([]);
+  const [normativeInputs, setNormativeInputs] = useState<NormativeInputs>({});
   const [recording, setRecording] = useState(false);
+  const [recordingSecondsLeft, setRecordingSecondsLeft] = useState<number | null>(null);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const syncingRef = useRef(false);
   const syncAgainRef = useRef(false);
@@ -114,12 +119,19 @@ export default function App({
   );
   const reviewOpsCount = ops.filter(op => isReviewState(op.sync_state)).length;
 
+  const photoSequence = useRef(0);
+
   function resetCaptureDraft() {
+    photoSequence.current++;
     setTapCapture(null);
-    setPhotoCheck(null);
+    setPhotoChecks((prev) => {
+      prev.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+      return [];
+    });
     setInspectorText("");
     setReasonText("");
     setPhysicalConfirmed(false);
+    setNormativeInputs({});
   }
 
   function handleSelectRole(nextRole: AppRole) {
@@ -213,6 +225,7 @@ export default function App({
     try {
       const queue = await listOps();
       let synced = 0;
+      let reviewMessage = "";
       const blocked = new Set<string>();
       for (const op of queue) {
         if (op.sync_state === "CONFIRMED" || blocked.has(op.session_id)) continue;
@@ -240,21 +253,40 @@ export default function App({
             }
             if (op.audio_blob) fd.append("audio", op.audio_blob, "tap.wav");
             if (op.photo_blob) fd.append("photo", op.photo_blob, "evidence.jpg");
+            if (op.extra_photo_blobs?.length) {
+              op.extra_photo_blobs.forEach((blob, idx) => {
+                fd.append("extra_photos", blob, `evidence_${idx + 2}.jpg`);
+              });
+            }
             r = await syncFetch(
               `/api/v1/sessions/${op.session_id}/controls/${op.instance_id}/evaluate`,
               { method: "POST", body: fd }
             );
+            if (!r.ok) {
+              const errBody = await r.json().catch(() => ({}));
+              status = r.status;
+              throw new Error(errBody.agent_message || errBody.detail || `HTTP ${r.status}`);
+            }
+            const evaluation = await r.json().catch(() => ({}));
+            if (evaluation.control?.control_state === "INCOMPLETE" && evaluation.agent_message) {
+              reviewMessage = evaluation.agent_message;
+            } else if (evaluation.control?.control_state === "OBSERVED" && evaluation.visual_assessment) {
+              const visual = evaluation.visual_assessment;
+              const label = visual.source === "LIVE_VLM" ? "Revisión visual" : "Sin análisis visual";
+              reviewMessage ||= `Hallazgo registrado. ${label}: ${visual.summary}`;
+            }
           } else if (op.kind === "CREATE_REPORT") {
             r = await syncFetch(`/api/v1/sessions/${op.session_id}/reports`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({...op.payload, op_id: op.op_id}),
             });
+            if (!r.ok) { status = r.status; throw new Error(`HTTP ${r.status}`); }
           } else {
             status = 422;
             throw new Error("Operación local inválida.");
           }
-          if (!r.ok) { status = r.status; throw new Error(`HTTP ${r.status}`); }
+          if (op.kind === "CREATE_SESSION" && !r.ok) { status = r.status; throw new Error(`HTTP ${r.status}`); }
           await updateOpState(op.op_id, "CONFIRMED");
           synced++;
         } catch (err) {
@@ -295,8 +327,8 @@ export default function App({
         setBanner({kind:"warn", text:"Hay registros sin sincronizar. Verifica la sesión y reintenta."});
       } else if (synced > 0) {
         setBanner({
-          kind: "ok",
-          text: `Sincronización lista: ${synced} registro(s) enviado(s).`,
+          kind: reviewMessage ? "warn" : "ok",
+          text: reviewMessage || `Sincronización lista: ${synced} registro(s) enviado(s).`,
         });
         loadInbox();
         loadDashboard(includeSeed);
@@ -578,10 +610,19 @@ export default function App({
     if (recording || !session || !activeCtrl) return;
     const ctrl = activeCtrl;
     const provided = new Set(ctrl.provided_evidence);
+    const acceptablePhotos = photoChecks.filter((p) => p.isAcceptable);
     if (tapCapture) provided.add("AUDIO_TAP");
-    if (photoCheck?.isAcceptable) provided.add("PHOTO");
+    if (acceptablePhotos.length > 0) provided.add("PHOTO");
     if (physicalConfirmed) provided.add("PHYSICAL_CONFIRM");
 
+    if (outcome === "CONFORMANT" && photoChecks.some((p) => !p.isAcceptable)) {
+      setBanner({kind: "warn", text: "Hay fotos insuficientes. Elimínalas o repítelas antes de marcar Conforme."});
+      return;
+    }
+    if (outcome === "CONFORMANT" && ctrl.required_evidence.includes("PHOTO") && !physicalConfirmed) {
+      setBanner({kind: "warn", text: "Confirma personalmente la revisión del control antes de marcar Conforme."});
+      return;
+    }
     const missing = ctrl.required_evidence.filter((e) => !provided.has(e));
     let effective = outcome;
     let msg = "Paso guardado en el equipo.";
@@ -608,10 +649,36 @@ export default function App({
       }
     }
 
+    // Entrecruce normativo: vista previa local; el backend recalcula al sincronizar.
+    const normDefs = protocols?.normative_checks?.[ctrl.step_code] ?? [];
+    const normativeInputsJson =
+      outcome === "NOT_APPLICABLE" || outcome === "DEFERRED"
+        ? ""
+        : serializeInputs(normDefs, normativeInputs);
+    const localNormChecks =
+      outcome === "NOT_APPLICABLE"
+        ? []
+        : outcome === "DEFERRED"
+          ? ctrl.normative_checks ?? []
+          : evaluateStep(normDefs, normativeInputs);
+
+    if (outcome === "CONFORMANT" && localNormChecks.some((r) =>
+      r.outcome === "NO_CUMPLE" || (r.outcome !== "NO_APLICA" && r.measures.some((m) => m.ok !== true))
+    )) {
+      setBanner({kind: "warn", text: "Hay mediciones pendientes o fuera de requisito. Corrige o registra el hallazgo."});
+      return;
+    }
+    // No mostrar conformidad definitiva hasta el recálculo del servidor.
+    const awaitingSync = effective === "CONFORMANT";
+    if (awaitingSync) {
+      effective = "INCOMPLETE";
+      msg = "Revisión personal guardada. El control queda pendiente de validación al sincronizar.";
+    }
     const updatedControls = session.controls.map((c) =>
       c.instance_id === ctrl.instance_id
         ? {
             ...c,
+            normative_checks: localNormChecks,
             is_applicable: outcome !== "NOT_APPLICABLE",
             na_reason:
               outcome === "NOT_APPLICABLE" ? reasonText.trim() : c.na_reason,
@@ -650,13 +717,15 @@ export default function App({
         actor_id: session.session.inspector_id,
         captured_at_local: nowIso,
         physical_confirmed: physicalConfirmed,
+        ...(normativeInputsJson ? { normative_inputs: normativeInputsJson } : {}),
         ...(tapCapture ? {
           local_comparison: tapCapture.comparison ?? "NO_REFERENCE",
           reference_id: tapCapture.referenceId ?? "",
         } : {}),
       },
       audio_blob: tapCapture?.wavBlob,
-      photo_blob: photoCheck?.isAcceptable ? photoCheck.blob : undefined,
+      photo_blob: acceptablePhotos[0]?.blob,
+      extra_photo_blobs: acceptablePhotos.length > 1 ? acceptablePhotos.slice(1).map((p) => p.blob) : undefined,
       captured_at_local: nowIso,
       sync_state: "PENDING",
       }, updatedSnap);
@@ -666,14 +735,20 @@ export default function App({
     }
 
     setSession(updatedSnap);
-    setSelectedInstanceId(null);
+    // Permitir continuar recorriendo la obra sin señal aunque lo capturado
+    // permanezca pendiente de validación del servidor.
+    const nextDraft = awaitingSync ? updatedControls.find((c) =>
+      c.instance_id !== ctrl.instance_id && c.control_state === "PENDING"
+    ) : undefined;
+    setSelectedInstanceId(nextDraft?.instance_id ?? null);
     setOps(await listOps());
     resetCaptureDraft();
     setBanner({
       kind: effective === "INCOMPLETE" ? "warn" : "ok",
       text: msg,
     });
-    if (rec.next) speakSpanish(rec.next.voice_prompt);
+    const nextPrompt = nextDraft ?? rec.next;
+    if (nextPrompt) speakSpanish(nextPrompt.voice_prompt);
     if (navigator.onLine) syncOutbox();
   }
 
@@ -709,6 +784,11 @@ export default function App({
   const currentKey = useRef(referenceKey);
   useEffect(() => {
     currentKey.current = referenceKey;
+    photoSequence.current++;
+    setPhotoChecks((prev) => {
+      prev.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+      return [];
+    });
     setTapCapture(null);
     try {
       const saved = localStorage.getItem(referenceKey);
@@ -724,9 +804,10 @@ export default function App({
     if (calibrate && !window.confirm("¿La correcta instalación de esta pieza ya fue verificada? Usa el mismo material y soporte que vas a inspeccionar.")) return;
     stopSpeaking();
     setRecording(true);
+    setRecordingSecondsLeft(5);
     setTapCapture(null);
     try {
-      const res = await recordTap3Seconds();
+      const res = await recordTap((sec) => setRecordingSecondsLeft(sec));
       if (currentKey.current !== referenceKey) return;
       if (calibrate) {
         const item = {key: referenceKey, id: makeId("ref"), profile: res.profile, rate: res.rate};
@@ -736,13 +817,14 @@ export default function App({
         return;
       }
       const baseline = reference?.key === referenceKey && reference.rate === res.rate ? reference : null;
+      const distance = baseline ? compareDistance(baseline.profile, res.profile) : undefined;
       const comparison = baseline ? compare(baseline.profile, res.profile) : "NO_REFERENCE";
       const message = {
         SIMILAR: "Sonido similar a la referencia. Confirma el resultado de la inspección.",
         DIFFERENT: "Sonido distinto. Repite la medición y revisa la pieza antes de informar.",
         NO_REFERENCE: "Audio capturado sin comparación. Calibra y vuelve a grabar para comparar."
       }[comparison];
-      setTapCapture({...res, comparison, referenceId: baseline?.id, message});
+      setTapCapture({...res, comparison, referenceId: baseline?.id, distance, message});
       setBanner({kind:comparison === "SIMILAR" ? "info" : "warn", text:message});
     } catch (error) {
       setBanner({kind:"warn", text: error instanceof DOMException
@@ -750,24 +832,56 @@ export default function App({
         : error instanceof Error ? error.message : "Captura interrumpida. Reintenta."});
     } finally {
       setRecording(false);
+      setRecordingSecondsLeft(null);
     }
   }
 
+  function handleRemovePhoto(index: number) {
+    photoSequence.current++;
+    setPhotoChecks((prev) => {
+      const target = prev[index];
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== index);
+    });
+  }
+
   async function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const selected = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (selected.length === 0) return;
+    const remaining = MAX_PHOTOS_PER_CONTROL - photoChecks.length;
+    if (remaining <= 0) {
+      setBanner({
+        kind: "warn",
+        text: `Máximo ${MAX_PHOTOS_PER_CONTROL} fotos por control. Elimina una para agregar otra.`,
+      });
+      return;
+    }
+    const batch = selected.slice(0, remaining);
+    const sequence = ++photoSequence.current;
     try {
-      const check = await processAndCheckPhoto(file);
-      setPhotoCheck(check);
-      if (!check.isAcceptable) {
+      const processed: ClientPhotoCheck[] = [];
+      for (const file of batch) {
+        const check = await processAndCheckPhoto(file);
+        if (sequence !== photoSequence.current) {
+          URL.revokeObjectURL(check.previewUrl);
+          processed.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+          return;
+        }
+        processed.push(check);
+      }
+      setPhotoChecks((prev) => [...prev, ...processed].slice(0, MAX_PHOTOS_PER_CONTROL));
+      const bad = processed.find((p) => !p.isAcceptable);
+      if (bad) {
         setBanner({
           kind: "warn",
-          text: `Foto insuficiente: ${formatPhotoIssues(check.issues)}.`,
+          text: `Foto insuficiente: ${formatPhotoIssues(bad.issues)}.`,
         });
       } else {
+        const last = processed[processed.length - 1];
         setBanner({
           kind: "ok",
-          text: `Foto lista (${Math.round(check.sizeBytes / 1024)} KB · buena nitidez).`,
+          text: `${processed.length > 1 ? `${processed.length} fotos listas` : "Foto lista"} (${Math.round(last.sizeBytes / 1024)} KB · buena nitidez).`,
         });
       }
     } catch {
@@ -775,8 +889,6 @@ export default function App({
         kind: "danger",
         text: "No se pudo procesar la foto. Intenta tomarla nuevamente.",
       });
-    } finally {
-      e.target.value = "";
     }
   }
 
@@ -931,6 +1043,42 @@ export default function App({
     }
   }
 
+  async function handleNormativeReview(
+    obsId: string,
+    decision: "CONFIRMA" | "DESCARTA",
+    rationale: string
+  ): Promise<boolean> {
+    try {
+      const r = await fetch(`/api/v1/observations/${obsId}/normative-review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Actor-Role": "SITE_MANAGER" },
+        body: JSON.stringify({
+          decision,
+          actor_id: assignment?.manager_name ?? "Encargado Obra",
+          actor_role: "SITE_MANAGER",
+          rationale,
+        }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      setBanner({
+        kind: "ok",
+        text:
+          decision === "CONFIRMA"
+            ? "Sugerencia normativa confirmada por el Encargado de Obra."
+            : "Sugerencia normativa descartada por el Encargado de Obra.",
+      });
+      loadInbox();
+      loadDashboard(includeSeed);
+      return true;
+    } catch {
+      setBanner({
+        kind: "danger",
+        text: "No se pudo registrar la revisión normativa. Revisa tu conexión e intenta de nuevo.",
+      });
+      return false;
+    }
+  }
+
   function handleSelectControl(instanceId: string) {
     if (recording) return;
     resetCaptureDraft();
@@ -1017,8 +1165,12 @@ export default function App({
             reasonText={reasonText}
             physicalConfirmed={physicalConfirmed}
             tapCapture={tapCapture}
-            photoCheck={photoCheck}
+            photoChecks={photoChecks}
+            maxPhotos={MAX_PHOTOS_PER_CONTROL}
             recording={recording}
+            recordingSecondsLeft={recordingSecondsLeft}
+            normativeInputs={normativeInputs}
+            onNormativeInputsChange={setNormativeInputs}
             onUnitIdChange={setUnitId}
             onInspectorIdChange={identity.development ? setInspectorId : () => {}}
             onToggleRoom={(code) =>
@@ -1041,6 +1193,7 @@ export default function App({
             referenceReady={reference?.key === referenceKey && !!reference}
             onRecordTap={handleTapRecord}
             onPhotoPick={handlePhotoPick}
+            onRemovePhoto={handleRemovePhoto}
             onPhysicalConfirmChange={setPhysicalConfirmed}
             onInspectorTextChange={setInspectorText}
             onReasonTextChange={setReasonText}
@@ -1077,6 +1230,7 @@ export default function App({
             onSendReportTelegram={handleSendReportTelegram}
             onAttachClosurePhoto={handleAttachClosurePhoto}
             onHumanReview={handleHumanReview}
+            onNormativeReview={handleNormativeReview}
           />
         )}
       </main>
