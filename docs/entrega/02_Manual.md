@@ -1,6 +1,6 @@
 # Águila | Manual del equipo 1X100
 
-Hack CChC 2026 · Track 2 · 19 de diciembre de 2026 · Versión de referencia [895aaf0](https://github.com/hack-cchc-2026/1x100/tree/895aaf0)
+Hack CChC 2026 · Track 2 · 19 de diciembre de 2026 · Versión de referencia [cfc7a95](https://github.com/hack-cchc-2026/1x100/tree/cfc7a95)
 
 **Objetivo del domingo.** Mostrar cómo el jefe de obra puede comprobar qué falta por inspeccionar, elegir una reparación y revisar el resultado antes de entregar un departamento. El lunes proponemos iniciar un piloto acompañado con datos de ejemplo.
 
@@ -14,7 +14,7 @@ Hack CChC 2026 · Track 2 · 19 de diciembre de 2026 · Versión de referencia [
 
 Somos 1X100. Creamos Águila para constructoras medianas. Imaginemos una preentrega en Los Boldos, un condominio ficticio de doce departamentos. El inspector abre el plano en su celular, revisa los recintos que detecta la aplicación y confirma la pauta. Incluso sin señal puede recorrer el baño, guardar una foto y comparar el sonido de una cerámica con el de otra que ya verificó.
 
-Cuando recupera la conexión, el encargado ve la evidencia. Si corresponde reparar, Águila propone opciones y estima cuánto tardaría cada una. En nuestro ejemplo, la reposición cuesta cerca de 172 mil pesos y deja media hora de margen. El encargado elige el plan. La observación sigue abierta hasta que una persona revisa el resultado y confirma el cierre.
+Cuando recupera la conexión, el encargado ve la evidencia. Si corresponde reparar, Águila propone opciones y estima cuánto tardaría cada una. En nuestro ejemplo, reponer la palmeta del 302 cuesta cerca de 172 mil pesos. Sobran 30 minutos del plazo contractual, pero la actividad está en ruta crítica y no tiene días de holgura. El encargado elige el plan. La observación sigue abierta hasta que una persona revisa el resultado y confirma el cierre.
 
 En el mercado ya existen listas sin conexión y dictado por voz. Nuestra apuesta es que, desde la pauta del plano hasta la foto de la reparación, el equipo pueda responder dos preguntas. ¿Qué quedó sin revisar? ¿Qué se corrigió de verdad?
 
@@ -34,7 +34,7 @@ Buscamos dos constructoras para un piloto de 60 días. Queremos medir cuántos c
 
 | Tiempo propuesto | Acción del equipo | Qué debe ver el jurado |
 |---|---|---|
-| 0–20 s | Inspector, unidad 405, A101, revisión C. Revisar los nombres y excluir la terraza sin protocolo. | Cinco recintos y ocho controles. La terraza se declara fuera de alcance. |
+| 0–20 s | Inspector, DEPTO-302, A101, revisión C. Revisar los nombres y excluir la terraza sin protocolo. | Cinco recintos y ocho controles. La terraza se declara fuera de alcance. |
 | 20–45 s | Consultar por voz con señal. En modo avión, registrar la foto y tres golpes sobre la palmeta, con referencia ya preparada. | El progreso queda local. Un indicio acústico requiere criterio del inspector. |
 | 45–60 s | Restablecer señal, sincronizar y mostrar los pendientes. | Distinguir cobertura de cumplimiento. Verificar que el registro no se duplica. |
 | 60–75 s | Como encargado, abrir Proponer soluciones sobre el caso preparado, comparar costo y plazo y elegir una opción. | Queda un plan seleccionado y el hallazgo sigue abierto. |
@@ -51,24 +51,27 @@ Buscamos dos constructoras para un piloto de 60 días. Queremos medir cuántos c
 
 ## 2B. Los Boldos ante el jurado
 
-**¿Qué obra estamos mostrando?** La [ficha de Los Boldos](../pitch/aguila/01_Aguila_Ficha_Obra.pdf) describe 12 departamentos en tres pisos. Para la inspección en pantalla usamos el plano técnico A101 de la unidad 405. Para ensayar la decisión usamos un baño ficticio de la unidad 201 de Los Boldos.
+**¿Qué obra estamos mostrando?** La [ficha de Los Boldos](../pitch/aguila/01_Aguila_Ficha_Obra.pdf) describe 12 departamentos en tres pisos. En el baño del DEPTO-302, la actividad 4.3.5 del tercer piso figura en ruta crítica. Al 29 de octubre de 2027 lleva un 56 % de avance frente al 70 % previsto.
 
 **¿Cuánto cuesta corregir la palmeta?** El encargado compara las alternativas y elige la reposición puntual. El ejemplo usa un plazo simulado de 48 horas.
 
 | Dato del plan | Resultado del ejercicio |
 | --- | --- |
-| Hallazgo | 14 de diciembre de 2027 a las 09:00 |
+| Hallazgo | 2 de noviembre de 2027 a las 09:00 |
 | Reposición puntual | $171.741 CLP, estimación del motor de Águila |
-| Término previsto | 16 de diciembre a las 08:30 |
-| Vencimiento | 16 de diciembre a las 09:00, con 30 minutos de holgura |
+| Término previsto | 4 de noviembre a las 08:30 |
+| Vencimiento | 4 de noviembre a las 09:00, con 30 minutos de margen contractual |
+| Recepción interna | 5 de noviembre. La actividad tiene cero días de holgura en el Gantt. |
 
 ### Cómo reproducir la decisión
 
-Descargar el [generador](../pitch/aguila/06_Aguila_Generador_Documentos.html), la [propuesta](Demo/Los_Boldos_propuesta.json) y la [decisión simulada](Demo/Los_Boldos_decision.json). Abrir el HTML, indicar Los Boldos y 201 · baño. Cargar cada archivo por separado y pulsar **Generar documento**. Primero mostrar las opciones y luego el plan. La herramienta local permite imprimir. El encargado registra la elección en Águila y el inspector debe verificar la reparación.
+El ensayo local con `python scripts/demo_bano.py` usa la fecha simulada. La aplicación usa la hora real. Fuera del periodo de la actividad, muestra la línea base sin proyectar un atraso. El cálculo del Gantt cuenta lunes a viernes sin descontar feriados.
+
+Descargar el [generador](../pitch/aguila/06_Aguila_Generador_Documentos.html), la [propuesta](Demo/Los_Boldos_propuesta.json) y la [decisión simulada](Demo/Los_Boldos_decision.json). Abrir el HTML, indicar Los Boldos y DEPTO-302 · baño. Cargar cada archivo por separado y pulsar **Generar documento**. Primero mostrar las opciones y luego el plan. La herramienta local permite imprimir. El encargado registra la elección en Águila y el inspector debe verificar la reparación.
 
 ### Qué cifras comparar
 
-El [presupuesto](../pitch/aguila/03_Aguila_Presupuesto_Capitulos.png) asigna 6.600 UF a terminaciones sobre 17.764 UF de costo directo. El total con IVA es 26.001 UF. El servicio de Águila se cotiza por separado. La [carta Gantt](../pitch/aguila/02_Aguila_Gantt_Ruta_Critica.png) conserva el programa original, con 20 actividades e hitos críticos de 34. La holgura de la reparación se calcula contra su propio vencimiento.
+El [presupuesto](../pitch/aguila/03_Aguila_Presupuesto_Capitulos.png) asigna 6.600 UF a terminaciones sobre 17.764 UF de costo directo. El total con IVA es 26.001 UF. El servicio de Águila se cotiza por separado. La [carta Gantt](../pitch/aguila/02_Aguila_Gantt_Ruta_Critica.png) conserva el programa original, con 20 actividades e hitos críticos de 34. Los $55.965 por m² de la partida 4.4 son el precio contractual de la superficie. Los $171.741 cubren la reparación completa.
 
 Usar las láminas 11 a 13 solo para preguntas. Las [plantillas editables](../pitch/aguila/README.md) sirven de respaldo si falla el generador.
 
@@ -174,12 +177,12 @@ En la hoja Piloto, registrar un código de par anónimo, método, controles apli
 
 ## 8. Entrega y continuidad técnica
 
-**Corte de trabajo.** Rama principal 895aaf0, con el kit de Los Boldos (#32) y la revisión de desenfoque (#34). El documento de traspaso original es histórico. La decisión vigente del equipo es excluir Florence. No se desplegó código al preparar esta entrega.
+**Corte de trabajo.** Ensayo del PR #35 en cfc7a95 sobre la entrega del #33. El documento de traspaso original es histórico. La decisión vigente del equipo es excluir Florence. No se desplegó código al preparar esta entrega.
 
 | Comprobación | Resultado y alcance |
 |---|---|
-| Pruebas locales | En eda00e9 pasaron 73 pruebas con PostgreSQL temporal. En SQLite pasan 70 y se omiten 3 de integración. Son ejecuciones alternativas. |
-| Interfaz | 28 pruebas de Node aprobadas en 895aaf0. Se verificó además la generación local de ambos informes y el manejo de un JSON inválido. |
+| Pruebas locales | 84 pruebas pasaron con SQLite y 3 requieren PostgreSQL. El ensayo local verifica los importes y los dos plazos del 302. |
+| Interfaz | 28 pruebas de Node aprobadas en cfc7a95. Se verificó además la generación local de ambos informes y el manejo de un JSON inválido. |
 | Acceso público | Portada, aplicación y salud respondieron HTTP 200. El plano de ejemplo respondió como PDF. El QR se decodificó como https://aguila.feliperiquel.me. |
 | API publicada | El esquema anuncia las rutas de conversación, revisión normativa, opciones, plan de reparación y desempeño. Falta confirmar la versión exacta desplegada y el recorrido completo. |
 | Pendientes del piloto | Probar identidad Supabase real, aislamiento, persistencia y restauración de fotos y audio. Medir latencia, limitar cargas, validar el calendario de obra y revisar criterios con profesionales. |
@@ -193,4 +196,4 @@ En la hoja Piloto, registrar un código de par anónimo, método, controles apli
 
 ### Fuentes y material de apoyo
 
-[Repositorio al corte](https://github.com/hack-cchc-2026/1x100/tree/895aaf0) · [Documentación histórica y gráficos de AGY](../negocio/) · [Guion editable](02_Manual.md)
+[Repositorio al corte](https://github.com/hack-cchc-2026/1x100/tree/cfc7a95) · [Documentación histórica y gráficos de AGY](../negocio/) · [Guion editable](02_Manual.md)

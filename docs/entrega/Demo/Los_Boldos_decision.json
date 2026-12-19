@@ -1,10 +1,16 @@
 {
   "decision": {
+    "option_id": "REPOSICION_PUNTUAL",
+    "chosen_by": "Rodrigo Morales (Jefe de Terreno)",
+    "chosen_role": "SITE_MANAGER",
+    "chosen_at": "2027-11-02T09:00:00-03:00",
+    "rationale": "Elegida por el encargado en la demo.",
+    "engine": "DETERMINISTIC_FALLBACK",
     "plan": {
-      "observation_id": "DEMO-LOS-BOLDOS-01",
+      "observation_id": "DEMO-LOS-BOLDOS-302",
       "option_id": "REPOSICION_PUNTUAL",
       "titulo": "Reposición puntual de las palmetas huecas",
-      "resumen": "",
+      "resumen": "Reposición puntual de las palmetas huecas: 5.5 h de trabajo en 7 tareas, con término estimado 2027-11-04 08:30; entra en el plazo contractual.",
       "recursos": {
         "humanos": [
           {
@@ -167,13 +173,13 @@
         "contingencia_pct": 10.0,
         "contingencia_clp": 15613,
         "total_clp": 171741,
-        "cargo_sugerido": "Costo a cargo del subcontratista responsable (DEMO-01, Cláusula 4.2), sujeto a revisión contractual."
+        "cargo_sugerido": "Costo a cargo del subcontratista responsable (CT-2026-014, Cláusula 4.2 — Calidad y adherencia de revestimientos cerámicos), sujeto a revisión contractual."
       },
       "programacion": {
         "zona_horaria": "America/Santiago",
-        "calendario": "JORNADA_OBRA",
-        "inicio": "2027-12-14T09:00-03:00",
-        "termino": "2027-12-16T08:30-03:00",
+        "calendario": "DEMO_TODOS_HABILES",
+        "inicio": "2027-11-02T09:00-03:00",
+        "termino": "2027-11-04T08:30-03:00",
         "horas_trabajo": 5.5,
         "tareas": [
           {
@@ -182,8 +188,8 @@
             "recurso": "Ayudante",
             "tipo": "TRABAJO",
             "horas": 0.5,
-            "inicio": "2027-12-14T09:00-03:00",
-            "termino": "2027-12-14T09:30-03:00",
+            "inicio": "2027-11-02T09:00-03:00",
+            "termino": "2027-11-02T09:30-03:00",
             "depende_de": []
           },
           {
@@ -192,8 +198,8 @@
             "recurso": "Maestro ceramista",
             "tipo": "TRABAJO",
             "horas": 1.5,
-            "inicio": "2027-12-14T09:30-03:00",
-            "termino": "2027-12-14T11:00-03:00",
+            "inicio": "2027-11-02T09:30-03:00",
+            "termino": "2027-11-02T11:00-03:00",
             "depende_de": [
               "T1"
             ]
@@ -204,8 +210,8 @@
             "recurso": "Maestro ceramista",
             "tipo": "TRABAJO",
             "horas": 2.0,
-            "inicio": "2027-12-14T11:00-03:00",
-            "termino": "2027-12-14T13:00-03:00",
+            "inicio": "2027-11-02T11:00-03:00",
+            "termino": "2027-11-02T13:00-03:00",
             "depende_de": [
               "T2"
             ]
@@ -216,8 +222,8 @@
             "recurso": "—",
             "tipo": "ESPERA",
             "horas": 4.0,
-            "inicio": "2027-12-14T13:00-03:00",
-            "termino": "2027-12-14T17:00-03:00",
+            "inicio": "2027-11-02T13:00-03:00",
+            "termino": "2027-11-02T17:00-03:00",
             "depende_de": [
               "T3"
             ]
@@ -228,8 +234,8 @@
             "recurso": "Maestro ceramista",
             "tipo": "TRABAJO",
             "horas": 1.0,
-            "inicio": "2027-12-15T08:00-03:00",
-            "termino": "2027-12-15T09:00-03:00",
+            "inicio": "2027-11-03T08:00-03:00",
+            "termino": "2027-11-03T09:00-03:00",
             "depende_de": [
               "T4"
             ]
@@ -240,8 +246,8 @@
             "recurso": "—",
             "tipo": "ESPERA",
             "horas": 12.0,
-            "inicio": "2027-12-15T09:00-03:00",
-            "termino": "2027-12-15T21:00-03:00",
+            "inicio": "2027-11-03T09:00-03:00",
+            "termino": "2027-11-03T21:00-03:00",
             "depende_de": [
               "T5"
             ]
@@ -252,22 +258,62 @@
             "recurso": "Inspector de calidad",
             "tipo": "TRABAJO",
             "horas": 0.5,
-            "inicio": "2027-12-16T08:00-03:00",
-            "termino": "2027-12-16T08:30-03:00",
+            "inicio": "2027-11-04T08:00-03:00",
+            "termino": "2027-11-04T08:30-03:00",
             "depende_de": [
               "T6"
             ]
           }
         ],
-        "plazo_contractual_vence": "2027-12-16T09:00-03:00",
+        "plazo_contractual_vence": "2027-11-04T09:00-03:00",
         "cumple_plazo_contractual": true,
         "holgura_horas": 0.5,
         "alerta": null
       },
+      "contexto_obra": {
+        "obra": "Condominio Parque Los Boldos",
+        "obra_ficticia": true,
+        "fecha_corte": "2027-10-29",
+        "spi_corte": 0.88,
+        "unidad": "DEPTO-302",
+        "piso": 3,
+        "actividad": {
+          "edt": "4.3.5",
+          "nombre": "Pisos, quincallería y aseo piso 3",
+          "inicio": "2027-10-21",
+          "fin": "2027-11-04",
+          "holgura_dh": 0,
+          "ruta_critica": true,
+          "avance_plan_pct": 70,
+          "avance_real_pct": 56
+        },
+        "hito_siguiente": {
+          "edt": "9.1",
+          "nombre": "Recepción interna y levantamiento de observaciones (postventa)",
+          "fecha": "2027-11-05"
+        },
+        "partida": {
+          "codigo": "4.4",
+          "descripcion": "Porcelanato 60x60 en zonas húmedas",
+          "unidad": "m2",
+          "pu_uf": 1.365,
+          "pu_clp": 55965
+        },
+        "impacto": "DEPTO-302 está en el piso 3. La actividad 4.3.5 «Pisos, quincallería y aseo piso 3» va en ruta crítica, sin holgura y lleva 56% real contra 70% planificado al corte del 2027-10-29. Hito de referencia del programa: «Recepción interna y levantamiento de observaciones (postventa)» (2027-11-05).",
+        "impactos": [
+          {
+            "option_id": "REPOSICION_PUNTUAL",
+            "dias_obra": 3,
+            "cabe_en_holgura": false,
+            "atraso_potencial_dh": 3,
+            "superficie_m2": 1.0,
+            "valor_contrato_superficie_clp": 55965,
+            "texto": "Reposición puntual de las palmetas huecas: ocupa 3 día(s) hábil(es); riesgo de correr «Recepción interna y levantamiento de observaciones (postventa)» hasta 3 día(s) hábil(es). Esa superficie (1 m²) vale $55.965 a precio del contrato (partida 4.4)."
+          }
+        ],
+        "aviso": "Obra ficticia de la Hack 2026 CChC: avance a la fecha de corte del Gantt y precios del presupuesto de ejemplo. Plazos estimados de lunes a viernes sin descontar feriados."
+      },
       "aviso": "Estimados de referencia con datos de ejemplo: no son cotización ni programación contractual. Un profesional debe validarlos antes de ejecutar."
-    },
-    "actor_id": "DEMO-ENCARGADO",
-    "actor_role": "ENCARGADO",
-    "rationale": "Simulación de reposición puntual dentro del plazo de 48 horas."
+    }
   }
 }
