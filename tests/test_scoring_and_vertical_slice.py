@@ -143,7 +143,7 @@ def test_vertical_slice_tap_to_block_close_and_report(tmp_path: Path) -> None:
         assert client.get(f"/api/v1/evidence/{obs_id}_before.jpg").status_code == 200
         assert client.get("/api/v1/evidence/..%2Fsecret.jpg").status_code in (400, 404)
 
-        # 3. Cierre con foto nítida -> libera DEPTO-402 a READY_FOR_HANDOVER.
+        # 3. Adjuntar foto posterior nítida NO cierra automáticamente (Revisión 3).
         close_resp = client.post(
             f"/api/v1/observations/{obs_id}/close",
             data={"closure_note": "Palmetas reinstaladas y fraguadas."},
@@ -151,8 +151,25 @@ def test_vertical_slice_tap_to_block_close_and_report(tmp_path: Path) -> None:
         )
         assert close_resp.status_code == 200
         assert close_resp.json()["verification"]["approved"] is True
-        assert close_resp.json()["observation"]["status"] == "VERIFIED_CLOSED"
-        assert close_resp.json()["unit_handover_status"] == "READY_FOR_HANDOVER"
+        assert close_resp.json()["auto_closed"] is False
+        assert close_resp.json()["observation"]["status"] == "CLOSURE_SUBMITTED"
+        assert close_resp.json()["observation"]["review_status"] == "CLOSURE_EVIDENCE_ATTACHED"
+        assert close_resp.json()["unit_handover_status"] == "BLOCKED_FOR_HANDOVER"
+
+        # 3b. Solo decisión humana autorizada cierra la observación y libera DEPTO-402.
+        rev_resp = client.post(
+            f"/api/v1/observations/{obs_id}/review",
+            json={
+                "decision": "APPROVE_CLOSE",
+                "actor_id": "Jefa Calidad",
+                "actor_role": "QUALITY_LEAD",
+                "rationale": "Verificado visualmente antes/después conforme a CDT.",
+            },
+        )
+        assert rev_resp.status_code == 200
+        assert rev_resp.json()["observation"]["status"] == "VERIFIED_CLOSED"
+        assert rev_resp.json()["observation"]["review_status"] == "CLOSED_BY_HUMAN"
+        assert rev_resp.json()["unit_handover_status"] == "READY_FOR_HANDOVER"
 
         # 4. Acta consolidada de recepción incluye roadmap Fase 2 drones y retenciones.
         report = client.post("/api/v1/reports/reception", json={"unit_id": "DEPTO-402"})

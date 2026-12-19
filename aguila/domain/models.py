@@ -1,4 +1,4 @@
-"""Modelos tipados del dominio de inspección de terminaciones y contratos."""
+"""Modelos tipados del dominio de inspección de terminaciones y contratos (Rev. 3)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ CaptureMode = Literal[
     "PHOTO_VLM",
     "GUIDED_PHYSICAL_AND_PHOTO",
 ]
+EvidenceKind = Literal["AUDIO_TAP", "PHOTO", "PHYSICAL_CONFIRM"]
 Specialty = Literal[
     "REVESTIMIENTOS",
     "GASFITERIA_SELLOS",
@@ -24,6 +25,35 @@ ObservationStatus = Literal[
     "CLOSURE_SUBMITTED",
     "VERIFIED_CLOSED",
     "REJECTED_CLOSURE",
+]
+ReviewStatus = Literal[
+    "PENDING_REVIEW",
+    "UNDER_REMEDIATION",
+    "CLOSURE_EVIDENCE_ATTACHED",
+    "CLOSED_BY_HUMAN",
+    "REOPENED",
+]
+ControlState = Literal[
+    "PENDING",
+    "DEFERRED",
+    "INCOMPLETE",
+    "CONFORMANT",
+    "OBSERVED",
+    "NOT_APPLICABLE",
+]
+SessionStatus = Literal[
+    "IN_PROGRESS",
+    "PAUSED",
+    "PARTIAL_SUBMITTED",
+    "COMPLETED",
+]
+ReportState = Literal["PARTIAL", "COMPLETE"]
+ActorRole = Literal[
+    "INSPECTOR",
+    "SUBCONTRACTOR",
+    "QUALITY_LEAD",
+    "SITE_MANAGER",
+    "PROCUREMENT",
 ]
 UnitHandoverStatus = Literal["READY_FOR_HANDOVER", "BLOCKED_FOR_HANDOVER"]
 CertaintyLevel = Literal["BAJA", "MEDIA", "ALTA"]
@@ -41,6 +71,7 @@ AcousticClassification = Literal[
 DeliveryStatus = Literal[
     "ALERT_SENT",
     "PENDING_DISPATCH",
+    "PENDING_RECIPIENT",
     "DELIVERY_FAILED",
     "DELIVERY_UNCERTAIN",
     "EXPIRED_OFFLINE",
@@ -61,14 +92,27 @@ class ProtocolGlobals(BaseModel):
     notified_channel_default: str = Field(min_length=1)
 
 
+class SiteAssignment(BaseModel):
+    """Encargado de obra asignado como destinatario primario de informes y avisos."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    site_id: str = Field(min_length=1)
+    site_name: str = Field(min_length=1)
+    manager_name: str = Field(min_length=1)
+    manager_channel: str = Field(min_length=1)
+
+
 class InspectionStepDefinition(BaseModel):
-    """Paso guiado individual basado en el Manual de Tolerancias CChC."""
+    """Paso guiado individual basado en el Manual de Tolerancias CDT/CChC."""
 
     model_config = ConfigDict(extra="forbid")
 
     step_code: str = Field(min_length=1)
+    order: int = Field(default=1, ge=1)
     title: str = Field(min_length=1)
     capture_mode: CaptureMode
+    required_evidence: list[EvidenceKind] = Field(default_factory=lambda: ["PHOTO"])
     specialty: Specialty
     severity: Severity
     voice_prompt: str = Field(min_length=1)
@@ -93,6 +137,7 @@ class InspectionProtocolsConfig(BaseModel):
     protocol_version: str = Field(min_length=1)
     project_name: str = Field(min_length=1)
     globals: ProtocolGlobals
+    site_assignments: dict[str, SiteAssignment] = Field(default_factory=dict)
     rooms: dict[str, RoomProtocol]
 
 
@@ -133,6 +178,7 @@ class AcousticTapResult(BaseModel):
     duration_s: float = Field(ge=0.0)
     sample_rate_hz: int = Field(gt=0)
     confidence: float = Field(ge=0.0, le=1.0)
+    clipping_detected: bool = False
     guidance_message: str
 
 
@@ -160,7 +206,7 @@ class VlmFindingEvaluation(BaseModel):
 
 
 class ClosureVerificationResult(BaseModel):
-    """Resultado de verificación comparativa antes/después de cierre."""
+    """Resultado de verificación técnica de evidencia posterior (no cierra sola)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -171,7 +217,7 @@ class ClosureVerificationResult(BaseModel):
 
 
 class ObservationRecord(BaseModel):
-    """Registro trazable de observación de calidad cruzado con contrato."""
+    """Registro trazable de observación de calidad (contrato P1 opcional)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -180,10 +226,10 @@ class ObservationRecord(BaseModel):
     room_code: str
     step_code: str
     specialty: Specialty
-    subcontractor_id: str
-    contract_code: str
-    clause_ref: str
-    sla_hours: int
+    subcontractor_id: str = ""
+    contract_code: str = ""
+    clause_ref: str = ""
+    sla_hours: int = 0
     severity: Severity
     status: ObservationStatus
     summary: str
@@ -197,10 +243,135 @@ class ObservationRecord(BaseModel):
     closed_at: str | None = None
     delivery_status: DeliveryStatus = "LOCAL_ONLY"
     origin: Literal["FIELD_INSPECTION", "SEED_SYNTHETIC"] = "FIELD_INSPECTION"
+    session_id: str | None = None
+    instance_id: str | None = None
+    review_status: ReviewStatus = "PENDING_REVIEW"
+    evidence_pending: bool = False
+    contract_match_verified: bool = False
+    reviewed_by: str | None = None
+    reviewed_at: str | None = None
+    review_decision_note: str = ""
+
+
+class ControlInstance(BaseModel):
+    """Instancia congelada de un control esperado dentro de una sesión."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    instance_id: str
+    session_id: str
+    room_code: str
+    step_code: str
+    step_order: int = 1
+    title: str
+    physical_element: str = "GENERAL"
+    capture_mode: CaptureMode
+    required_evidence: list[EvidenceKind] = Field(default_factory=lambda: ["PHOTO"])
+    specialty: Specialty
+    severity: Severity
+    voice_prompt: str
+    tolerance_ref: str
+    remediation_template: str
+    is_applicable: bool = True
+    na_reason: str = ""
+    control_state: ControlState = "PENDING"
+    provided_evidence: list[EvidenceKind] = Field(default_factory=list)
+    evidence_urls: dict[str, str] = Field(default_factory=dict)
+    latest_attempt_id: str | None = None
+    deferred_reason: str = ""
+    exception_authorized_by: str = ""
+    updated_at: str
+
+
+class ControlAttempt(BaseModel):
+    """Intento inmutable de evaluación sobre un control esperado."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    attempt_id: str
+    instance_id: str
+    attempt_no: int = Field(ge=1)
+    actor_id: str
+    captured_at_local: str
+    evaluation_outcome: ControlState
+    evidence_ids: list[str] = Field(default_factory=list)
+    ai_indication: dict[str, object] = Field(default_factory=dict)
+    human_confirmation_text: str = ""
+    reason: str = ""
+    content_sha256: str
+
+
+class InspectionSession(BaseModel):
+    """Sesión persistente de inspección con alcance inicial congelado."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    site_id: str
+    unit_id: str
+    room_codes: list[str]
+    protocol_version: str
+    inspector_id: str
+    status: SessionStatus = "IN_PROGRESS"
+    created_at: str
+    updated_at: str
+
+
+class SessionMetrics(BaseModel):
+    """Métricas deterministas exactas de Revisión 3 §3."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    applicable_a: int = Field(ge=0)
+    not_applicable_na: int = Field(ge=0)
+    conformant_c: int = Field(ge=0)
+    observed_o: int = Field(ge=0)
+    evaluated_e: int = Field(ge=0)
+    pending_p: int = Field(ge=0)
+    completeness_pct: float | None
+    completeness_label: str
+    compliance_pct: float | None
+    compliance_label: str
+
+
+class InspectionReportVersion(BaseModel):
+    """Versión inmutable del informe entregado al encargado de obra."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    report_id: str
+    session_id: str
+    version_no: int = Field(ge=1)
+    report_state: ReportState
+    site_id: str
+    unit_id: str
+    room_codes: list[str]
+    inspector_id: str
+    protocol_version: str
+    recipient_name: str | None
+    recipient_channel: str | None
+    recipient_warning: str | None
+    metrics: SessionMetrics
+    omitted_controls: list[dict[str, object]]
+    findings: list[dict[str, object]]
+    scope_limitation_note: str
+    delivery_status: DeliveryStatus
+    created_at: str
+
+
+class HumanReviewDecision(BaseModel):
+    """Decisión humana autorizada sobre un hallazgo pendiente de revisión."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["APPROVE_CLOSE", "REOPEN"]
+    actor_id: str = Field(min_length=1, max_length=120)
+    actor_role: ActorRole
+    rationale: str = Field(min_length=1, max_length=500)
 
 
 class SubcontractorScorecard(BaseModel):
-    """Índice auditable de recontratación con nivel de certeza según muestra N."""
+    """Índice auditable de recontratación (conservado fuera del recorrido P0)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -237,7 +408,7 @@ class UnitStatusSummary(BaseModel):
 
 
 class ReceptionReport(BaseModel):
-    """Acta consolidada de recepción, retenciones y recomendación de recontratación."""
+    """Acta consolidada previa (conservada como módulo complementario)."""
 
     model_config = ConfigDict(extra="forbid")
 
