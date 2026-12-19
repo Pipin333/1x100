@@ -14,6 +14,7 @@ interface RoleGateProps {
   pendingInboxCount: number;
   pendingOpsCount: number;
   onSelectRole: (role: AppRole) => void;
+  onGoLanding?: () => void;
 }
 
 /**
@@ -25,6 +26,7 @@ export function RoleGate({
   pendingInboxCount,
   pendingOpsCount,
   onSelectRole,
+  onGoLanding,
 }: RoleGateProps) {
   return (
     <main className="role-gate">
@@ -105,6 +107,11 @@ export function RoleGate({
           <p className="role-gate-note">
             Águila · Visión de altura para la obra · Equipo 1X100
           </p>
+          {onGoLanding && (
+            <button type="button" className="back-landing-btn" onClick={onGoLanding}>
+              Volver a la portada
+            </button>
+          )}
         </div>
       </div>
     </main>

@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./AccessGate";
+import RootRouter from "./RootRouter";
 import "./theme.css";
 import "./styles.css";
 
@@ -14,6 +14,6 @@ if ("serviceWorker" in navigator) {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <RootRouter />
   </StrictMode>
 );

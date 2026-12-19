@@ -1,7 +1,7 @@
 {
   "name": "Águila — Inspección de Terminaciones",
   "short_name": "Águila",
-  "start_url": "/",
+  "start_url": "/app",
   "display": "standalone",
   "background_color": "#EFECE6",
   "theme_color": "#1C262E",

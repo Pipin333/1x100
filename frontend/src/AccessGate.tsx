@@ -10,7 +10,7 @@ export type Identity = {
 
 const cache = "aguila_offline_identity";
 
-export default function AccessGate() {
+export default function AccessGate({ onGoLanding }: { onGoLanding?: () => void } = {}) {
   const [user, setUser] = useState<Identity | null>(null);
   const [message, setMessage] = useState("Verificando acceso…");
 
@@ -58,7 +58,7 @@ export default function AccessGate() {
     } catch { window.alert("Conéctate para cerrar la sesión."); }
   }
 
-  if (user) return <App identity={user} onLogout={logout} />;
+  if (user) return <App identity={user} onLogout={logout} onGoLanding={onGoLanding} />;
   return (
     <main className="role-gate">
       <div className="role-gate-inner">
@@ -94,7 +94,14 @@ export default function AccessGate() {
             </button>
           </form>
         </section>
-        <p className="role-gate-note">Águila · Visión de altura para la obra</p>
+        <div className="role-gate-footer">
+          <p className="role-gate-note">Águila · Visión de altura para la obra</p>
+          {onGoLanding && (
+            <button type="button" className="back-landing-btn" onClick={onGoLanding}>
+              Volver a la portada
+            </button>
+          )}
+        </div>
       </div>
     </main>
   );
