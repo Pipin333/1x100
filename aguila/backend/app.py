@@ -1,8 +1,9 @@
-"""Aplicación FastAPI de Águila 2.0 (Inspección de Terminaciones + Contratos)."""
+"""Aplicación FastAPI de Águila 2.0 (Revisión 3: Sesiones, Controles y Bandeja Encargado)."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -11,9 +12,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from aguila.backend.notifier import (
     NotificationChannel,
@@ -34,13 +48,31 @@ from aguila.domain.loaders import (
 from aguila.domain.models import (
     AcousticClassification,
     ContractsConfig,
+    ControlAttempt,
+    ControlInstance,
+    ControlState,
+    DeliveryStatus,
+    EvidenceKind,
+    HumanReviewDecision,
     InspectionProtocolsConfig,
+    InspectionReportVersion,
+    InspectionSession,
     ObservationRecord,
     ObservationStatus,
+    ReportState,
+    SiteAssignment,
 )
 from aguila.domain.scoring import SubcontractorReliabilityScorer
+from aguila.domain.session_engine import (
+    compute_session_metrics,
+    list_omitted_controls,
+    missing_evidence_prompt,
+    select_next_control,
+)
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,100}$")
+AUTHORIZED_REVIEW_ROLES = {"QUALITY_LEAD", "SITE_MANAGER"}
+DEFAULT_SITE_ID = "OBRA-LOS-CASTANOS"
 
 
 @dataclass(frozen=True)
@@ -52,12 +84,12 @@ class AppSettings:
     protocols_path: Path = Path("config/inspection_protocols.yaml")
     contracts_path: Path = Path("config/subcontractor_contracts.yaml")
     seed_fixture_path: Path = Path("data/fixtures/seed_inspections.json")
+    frontend_dist_dir: Path = Path("frontend/dist")
     offline_mode: bool = True
     seed_on_startup: bool = True
 
     @classmethod
     def from_env(cls) -> "AppSettings":
-        """Carga rutas y modo offline desde entorno sin secretos."""
         return cls(
             db_path=Path(os.getenv("AGUILA_DB_PATH", "data/aguila_v2.db")),
             evidence_dir=Path(os.getenv("AGUILA_EVIDENCE_DIR", "data/evidence")),
@@ -70,14 +102,13 @@ class AppSettings:
             seed_fixture_path=Path(
                 os.getenv("AGUILA_SEED_FIXTURE_PATH", "data/fixtures/seed_inspections.json")
             ),
+            frontend_dist_dir=Path(os.getenv("AGUILA_FRONTEND_DIST", "frontend/dist")),
             offline_mode=os.getenv("AGUILA_OFFLINE_MODE", "true").lower() == "true",
             seed_on_startup=True,
         )
 
 
 class _WebSocketHub:
-    """Broadcast no bloqueante para actualizaciones en vivo del dashboard."""
-
     def __init__(self) -> None:
         self._clients: set[WebSocket] = set()
 
@@ -100,9 +131,25 @@ class _WebSocketHub:
             self._clients.discard(ws)
 
 
-class ReceptionReportRequest(BaseModel):
-    """Filtro opcional para generación de acta de recepción."""
+class CreateSessionRequest(BaseModel):
+    """Solicitud para abrir una sesión congelando controles esperados."""
 
+    session_id: str | None = None
+    site_id: str = DEFAULT_SITE_ID
+    unit_id: str = Field(min_length=1)
+    room_codes: list[str] | None = None
+    room_code: str | None = None
+    inspector_id: str = Field(default="inspector_terreno", min_length=1)
+
+
+class CreateReportRequest(BaseModel):
+    """Opciones de emisión de informe versionado."""
+
+    allow_partial: bool = True
+    actor_id: str = Field(default="inspector_terreno", min_length=1)
+
+
+class ReceptionReportRequest(BaseModel):
     unit_id: str | None = None
 
 
@@ -111,7 +158,7 @@ def create_app(
     notification_channel: NotificationChannel | None = None,
     analyzer: VlmAnalyzer | None = None,
 ) -> FastAPI:
-    """Construye la aplicación FastAPI modular de Águila 2.0."""
+    """Construye la aplicación FastAPI modular de Águila 2.0 (Rev. 3)."""
     cfg = settings or AppSettings.from_env()
     proto_res = load_inspection_protocols(cfg.protocols_path)
     contracts_res = load_subcontractor_contracts(cfg.contracts_path)
@@ -122,6 +169,11 @@ def create_app(
     max_snapshot = protocols.globals.max_snapshot_bytes if protocols else 153_600
     storage = AguilaV2Storage(cfg.db_path)
     vault = EvidenceVault(cfg.evidence_dir, max_bytes=max_snapshot)
+
+    if protocols is not None:
+        for assignment in protocols.site_assignments.values():
+            if storage.get_site_assignment(assignment.site_id) is None:
+                storage.upsert_site_assignment(assignment)
 
     if cfg.seed_on_startup:
         storage.seed_from_fixture(cfg.seed_fixture_path)
@@ -138,28 +190,65 @@ def create_app(
     scorer = SubcontractorReliabilityScorer()
     hub = _WebSocketHub()
 
-    app = FastAPI(title="Águila 2.0 API Core", version="2.0.0")
+    app = FastAPI(title="Águila 2.0 API Core (Rev. 3)", version="2.1.0")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.state.settings = cfg
     app.state.storage = storage
     app.state.dispatcher = dispatcher
     app.state.vault = vault
 
-    def _require_configs() -> tuple[InspectionProtocolsConfig, ContractsConfig]:
+    def _require_protocols() -> InspectionProtocolsConfig:
         if not proto_res.is_valid or protocols is None:
             raise HTTPException(status_code=503, detail=f"Protocolos inválidos: {proto_res.errors}")
+        return protocols
+
+    def _require_contracts() -> ContractsConfig:
         if not contracts_res.is_valid or contracts is None:
             raise HTTPException(status_code=503, detail=f"Contratos inválidos: {contracts_res.errors}")
-        return protocols, contracts
+        return contracts
+
+    def _build_session_snapshot(session_id: str) -> dict[str, Any]:
+        session = storage.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Sesión no encontrada.")
+        controls = storage.list_control_instances(session_id)
+        metrics = compute_session_metrics(controls)
+        next_ctrl = select_next_control(controls)
+        omitted = list_omitted_controls(controls)
+        observations = storage.list_observations(session_id=session_id, include_seed=False)
+        reports = storage.list_reports(session_id=session_id)
+        assignment = storage.get_site_assignment(session.site_id)
+        return {
+            "session": session.model_dump(),
+            "site_assignment": assignment.model_dump() if assignment else None,
+            "recipient_warning": None if assignment else "Falta asignar encargado",
+            "metrics": metrics.model_dump(),
+            "next_control": next_ctrl.model_dump() if next_ctrl else None,
+            "omitted_controls": omitted,
+            "controls": [c.model_dump() for c in controls],
+            "observations": [o.model_dump() for o in observations],
+            "reports": [r.model_dump() for r in reports],
+        }
+
+    # --- Salud, protocolos y contratos ---
 
     @app.get("/api/v1/health")
     async def health() -> dict[str, Any]:
-        """Estado del servicio, versiones cargadas, modo offline y outbox."""
         ok = proto_res.is_valid and contracts_res.is_valid
         return {
             "status": "ok" if ok else "degraded",
-            "version": "2.0.0",
+            "version": "2.1.0",
             "protocol_version": protocols.protocol_version if protocols else "INVALID",
             "contracts_version": contracts.contracts_version if contracts else "INVALID",
+            "notified_channel_default": (
+                protocols.globals.notified_channel_default if protocols else None
+            ),
             "config_errors": proto_res.errors + contracts_res.errors,
             "external_network": "OFFLINE" if dispatcher.offline_mode else "ONLINE_SIMULATED",
             "vlm_mode": "OFFLINE_DETERMINISTIC",
@@ -168,23 +257,596 @@ def create_app(
 
     @app.get("/api/v1/protocols")
     async def get_protocols() -> dict[str, Any]:
-        """Retorna protocolos guiados CChC por recinto."""
-        proto, _ = _require_configs()
-        return proto.model_dump()
+        return _require_protocols().model_dump()
 
     @app.get("/api/v1/contracts")
-    async def get_contracts() -> dict[str, Any]:
-        """Retorna contratos activos de subcontratistas."""
-        _, cont = _require_configs()
+    async def get_contracts(
+        x_actor_role: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        cont = _require_contracts()
+        # No exponer montos ni otros contratos al rol inspector.
+        if x_actor_role == "INSPECTOR":
+            sanitized = [
+                {
+                    "subcontractor_id": c.subcontractor_id,
+                    "company_name": c.company_name,
+                    "contract_code": c.contract_code,
+                    "specialties": c.specialties,
+                    "clause_ref": c.clause_ref,
+                }
+                for c in cont.contracts
+            ]
+            return {"contracts_version": cont.contracts_version, "contracts": sanitized}
         return cont.model_dump()
+
+    # --- Asignación de encargado de obra ---
+
+    @app.get("/api/v1/sites/{site_id}/assignment")
+    async def get_site_assignment(site_id: str) -> dict[str, Any]:
+        assignment = storage.get_site_assignment(site_id)
+        if assignment is None:
+            return {
+                "site_id": site_id,
+                "assigned": False,
+                "warning": "Falta asignar encargado",
+                "assignment": None,
+            }
+        return {
+            "site_id": site_id,
+            "assigned": True,
+            "warning": None,
+            "assignment": assignment.model_dump(),
+        }
+
+    @app.put("/api/v1/sites/{site_id}/assignment")
+    async def put_site_assignment(
+        site_id: str,
+        payload: SiteAssignment,
+        x_actor_role: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        if x_actor_role not in AUTHORIZED_REVIEW_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo QUALITY_LEAD o SITE_MANAGER pueden modificar la asignación del encargado.",
+            )
+        if payload.site_id != site_id:
+            raise HTTPException(status_code=422, detail="site_id no coincide con la ruta.")
+        saved = storage.upsert_site_assignment(payload)
+        return {"site_id": site_id, "assigned": True, "assignment": saved.model_dump()}
+
+    @app.delete("/api/v1/sites/{site_id}/assignment")
+    async def delete_site_assignment(
+        site_id: str,
+        x_actor_role: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        if x_actor_role not in AUTHORIZED_REVIEW_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo QUALITY_LEAD o SITE_MANAGER pueden quitar la asignación del encargado.",
+            )
+        removed = storage.delete_site_assignment(site_id)
+        return {"site_id": site_id, "removed": removed, "warning": "Falta asignar encargado"}
+
+    # --- Sesiones y controles esperados (P0 Revisión 3) ---
+
+    @app.post("/api/v1/sessions")
+    async def create_session(req: CreateSessionRequest) -> JSONResponse:
+        proto = _require_protocols()
+        selected_rooms = req.room_codes or ([req.room_code] if req.room_code else list(proto.rooms.keys()))
+        invalid = [r for r in selected_rooms if r not in proto.rooms]
+        if invalid:
+            raise HTTPException(status_code=422, detail=f"Recintos inválidos: {invalid}")
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        unit_upper = req.unit_id.strip().upper()
+        session_id = req.session_id or f"ses_{unit_upper.lower().replace(' ', '_')}_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
+        if not SAFE_ID_RE.match(session_id):
+            raise HTTPException(status_code=422, detail="session_id inválido.")
+
+        existing = storage.get_session(session_id)
+        if existing is not None:
+            return JSONResponse(status_code=200, content=_build_session_snapshot(session_id))
+
+        controls: list[ControlInstance] = []
+        for rcode in selected_rooms:
+            room = proto.rooms[rcode]
+            for step in sorted(room.steps, key=lambda s: (s.order, s.step_code)):
+                inst_id = f"{session_id}__{rcode}__{step.step_code}"
+                controls.append(
+                    ControlInstance(
+                        instance_id=inst_id,
+                        session_id=session_id,
+                        room_code=rcode,
+                        step_code=step.step_code,
+                        step_order=step.order,
+                        title=step.title,
+                        capture_mode=step.capture_mode,
+                        required_evidence=list(step.required_evidence),
+                        specialty=step.specialty,
+                        severity=step.severity,
+                        voice_prompt=step.voice_prompt,
+                        tolerance_ref=step.tolerance_ref,
+                        remediation_template=step.remediation_template,
+                        is_applicable=True,
+                        control_state="PENDING",
+                        updated_at=now_iso,
+                    )
+                )
+
+        session = InspectionSession(
+            session_id=session_id,
+            site_id=req.site_id,
+            unit_id=unit_upper,
+            room_codes=selected_rooms,
+            protocol_version=proto.protocol_version,
+            inspector_id=req.inspector_id,
+            status="IN_PROGRESS",
+            created_at=now_iso,
+            updated_at=now_iso,
+        )
+        storage.create_session_with_controls(session, controls)
+        return JSONResponse(status_code=201, content=_build_session_snapshot(session_id))
+
+    @app.get("/api/v1/sessions")
+    async def list_sessions() -> dict[str, Any]:
+        sessions = storage.list_sessions()
+        items = []
+        for s in sessions:
+            ctrls = storage.list_control_instances(s.session_id)
+            metrics = compute_session_metrics(ctrls)
+            items.append({"session": s.model_dump(), "metrics": metrics.model_dump()})
+        return {"count": len(items), "sessions": items}
+
+    @app.get("/api/v1/sessions/{session_id}")
+    async def get_session_detail(session_id: str) -> dict[str, Any]:
+        return _build_session_snapshot(session_id)
+
+    @app.post("/api/v1/sessions/{session_id}/pause")
+    async def pause_session(session_id: str) -> dict[str, Any]:
+        updated = storage.update_session_status(session_id, "PAUSED")
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Sesión no encontrada.")
+        return _build_session_snapshot(session_id)
+
+    @app.post("/api/v1/sessions/{session_id}/resume")
+    async def resume_session(session_id: str) -> dict[str, Any]:
+        updated = storage.update_session_status(session_id, "IN_PROGRESS")
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Sesión no encontrada.")
+        return _build_session_snapshot(session_id)
+
+    @app.post("/api/v1/sessions/{session_id}/controls/{instance_id}/evaluate")
+    async def evaluate_control(
+        session_id: str,
+        instance_id: str,
+        op_id: str = Form(...),
+        outcome: ControlState = Form(...),
+        inspector_text: str = Form(default=""),
+        reason: str = Form(default=""),
+        actor_id: str = Form(default="inspector_terreno"),
+        captured_at_local: str = Form(default=""),
+        physical_confirmed: bool = Form(default=False),
+        acoustic_classification: AcousticClassification | None = Form(default=None),
+        exception_authorized_by: str = Form(default=""),
+        observation_id: str = Form(default=""),
+        audio: UploadFile | None = File(default=None),
+        photo: UploadFile | None = File(default=None),
+    ) -> JSONResponse:
+        """Evalúa un control esperado con idempotencia estricta y validación de evidencia."""
+        proto = _require_protocols()
+        session = storage.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Sesión no encontrada.")
+        inst = storage.get_control_instance(instance_id)
+        if inst is None or inst.session_id != session_id:
+            raise HTTPException(status_code=404, detail="Control no encontrado en la sesión.")
+
+        step = find_step(proto, inst.room_code, inst.step_code)
+        if step is None:
+            raise HTTPException(status_code=500, detail="Paso de protocolo inconsistente.")
+
+        audio_bytes = await audio.read() if audio is not None else b""
+        photo_bytes = await photo.read() if photo is not None else b""
+
+        hasher = hashlib.sha256()
+        meta_canon = json.dumps(
+            {
+                "session_id": session_id,
+                "instance_id": instance_id,
+                "outcome": outcome,
+                "inspector_text": inspector_text,
+                "reason": reason,
+                "actor_id": actor_id,
+                "physical_confirmed": physical_confirmed,
+                "acoustic_classification": acoustic_classification,
+                "exception_authorized_by": exception_authorized_by,
+                "observation_id": observation_id,
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        hasher.update(meta_canon.encode("utf-8"))
+        hasher.update(audio_bytes)
+        hasher.update(photo_bytes)
+        content_sha256 = hasher.hexdigest()
+
+        prev = storage.lookup_idempotency(op_id)
+        if prev is not None:
+            prev_hash, prev_resp = prev
+            if prev_hash == content_sha256:
+                return JSONResponse(status_code=200, content={**prev_resp, "idempotent_replay": True})
+            raise HTTPException(
+                status_code=409,
+                detail="Conflicto de idempotencia: mismo op_id con contenido diferente.",
+            )
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        captured_ts = captured_at_local or now_iso
+        attempt_no = storage.next_attempt_number(instance_id)
+        attempt_id = f"att_{instance_id}_{attempt_no:03d}"
+
+        provided_kinds: set[EvidenceKind] = set(inst.provided_evidence)
+        evidence_urls: dict[str, str] = dict(inst.evidence_urls)
+        evidence_ids: list[str] = []
+        ai_indication: dict[str, object] = {}
+        photo_quality_dict: dict[str, object] | None = None
+        acoustic_result_dict: dict[str, object] | None = None
+        detected_acoustic = acoustic_classification
+
+        if audio_bytes:
+            try:
+                tap_res = analyze_ceramic_tap_wav(audio_bytes)
+                acoustic_result_dict = tap_res.model_dump()
+                detected_acoustic = detected_acoustic or tap_res.classification
+                ai_indication["acoustic"] = acoustic_result_dict
+                inst_hash = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:10]
+                inst_slug = f"{re.sub(r'[^A-Za-z0-9_-]', '_', instance_id)[:40]}_{inst_hash}"
+                audio_file_id = f"{inst_slug}_a{attempt_no:02d}"
+                saved_wav = vault.save_wav(audio_file_id, audio_bytes)
+                storage.record_evidence_blob(
+                    evidence_id=saved_wav.file_id,
+                    kind="AUDIO_WAV",
+                    file_path=str(saved_wav.path),
+                    sha256=saved_wav.sha256,
+                    size_bytes=saved_wav.size_bytes,
+                    quality_dict=acoustic_result_dict,
+                    captured_by=actor_id,
+                    captured_at_local=captured_ts,
+                    instance_id=instance_id,
+                )
+                provided_kinds.add("AUDIO_TAP")
+                evidence_urls["AUDIO_TAP"] = saved_wav.relative_url
+                evidence_ids.append(saved_wav.file_id)
+            except Exception as exc:  # noqa: BLE001 — validación explícita WAV
+                raise HTTPException(status_code=422, detail=f"Audio inválido: {exc}") from exc
+
+        if photo_bytes:
+            try:
+                pq = evaluate_photo_quality(
+                    photo_bytes,
+                    min_sharpness=proto.globals.min_sharpness_laplacian,
+                    min_brightness=proto.globals.min_brightness,
+                    max_brightness=proto.globals.max_brightness,
+                )
+                photo_quality_dict = pq.model_dump()
+                ai_indication["photo_quality"] = photo_quality_dict
+                if not pq.is_acceptable:
+                    resp_bad = {
+                        "saved_evidence_ids": evidence_ids,
+                        "photo_quality": photo_quality_dict,
+                        "acoustic_result": acoustic_result_dict,
+                        "agent_message": (
+                            f"Foto insuficiente ({'; '.join(pq.issues)}). "
+                            "No se perdió el audio previo; repite la foto o deja este punto pendiente."
+                        ),
+                        "control_state": inst.control_state,
+                        "missing_evidence": [
+                            e for e in step.required_evidence if e not in provided_kinds
+                        ],
+                    }
+                    # No sobrescribir estado previo ni guardar evidencia inválida.
+                    if audio_bytes:
+                        partial_inst = inst.model_copy(
+                            update={
+                                "provided_evidence": sorted(provided_kinds),
+                                "evidence_urls": evidence_urls,
+                                "control_state": "INCOMPLETE",
+                                "updated_at": now_iso,
+                            }
+                        )
+                        att = ControlAttempt(
+                            attempt_id=attempt_id,
+                            instance_id=instance_id,
+                            attempt_no=attempt_no,
+                            actor_id=actor_id,
+                            captured_at_local=captured_ts,
+                            evaluation_outcome="INCOMPLETE",
+                            evidence_ids=evidence_ids,
+                            ai_indication=ai_indication,
+                            human_confirmation_text=inspector_text,
+                            reason="Foto insuficiente",
+                            content_sha256=content_sha256,
+                        )
+                        storage.record_control_attempt_and_update(att, partial_inst)
+                        resp_bad["control_state"] = "INCOMPLETE"
+                    return JSONResponse(status_code=422, content=resp_bad)
+
+                inst_hash = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:10]
+                inst_slug = f"{re.sub(r'[^A-Za-z0-9_-]', '_', instance_id)[:40]}_{inst_hash}"
+                photo_file_id = f"{inst_slug}_p{attempt_no:02d}"
+                saved_jpg = vault.save_jpeg(photo_file_id, photo_bytes)
+                storage.record_evidence_blob(
+                    evidence_id=saved_jpg.file_id,
+                    kind="PHOTO",
+                    file_path=str(saved_jpg.path),
+                    sha256=saved_jpg.sha256,
+                    size_bytes=saved_jpg.size_bytes,
+                    quality_dict=photo_quality_dict,
+                    captured_by=actor_id,
+                    captured_at_local=captured_ts,
+                    instance_id=instance_id,
+                )
+                provided_kinds.add("PHOTO")
+                evidence_urls["PHOTO"] = saved_jpg.relative_url
+                evidence_ids.append(saved_jpg.file_id)
+            except HTTPException:
+                raise
+            except Exception as exc:  # noqa: BLE001 — validación explícita foto
+                raise HTTPException(status_code=422, detail=f"Foto inválida: {exc}") from exc
+
+        if physical_confirmed:
+            provided_kinds.add("PHYSICAL_CONFIRM")
+
+        missing, missing_msg = missing_evidence_prompt(step, provided_kinds)
+        effective_state: ControlState = outcome
+        is_applicable = inst.is_applicable
+        na_reason = inst.na_reason
+        deferred_reason = inst.deferred_reason
+        agent_message = ""
+        created_obs: ObservationRecord | None = None
+        recipient_warning: str | None = None
+
+        if outcome == "NOT_APPLICABLE":
+            if not reason.strip():
+                raise HTTPException(
+                    status_code=422,
+                    detail="Debes indicar motivo para marcar un control como no aplicable.",
+                )
+            is_applicable = False
+            na_reason = reason.strip()
+            effective_state = "NOT_APPLICABLE"
+            agent_message = f"Control marcado como no aplicable: {na_reason}."
+        elif outcome == "DEFERRED":
+            deferred_reason = reason.strip() or "Postergado por el inspector."
+            effective_state = "DEFERRED"
+            agent_message = missing_msg or f"Control postergado: {deferred_reason}."
+        else:
+            # Si el inspector informó una anomalía, registrar hallazgo SIEMPRE (aunque falte evidencia).
+            should_create_obs = outcome == "OBSERVED" or bool(
+                outcome == "INCOMPLETE" and inspector_text.strip()
+            )
+            if missing and not exception_authorized_by.strip():
+                # Un control ya OBSERVED no vuelve a INCOMPLETE por seguir abierta su corrección;
+                # pero si es la primera evaluación y falta evidencia obligatoria, queda INCOMPLETE.
+                if inst.control_state == "OBSERVED" and outcome == "OBSERVED":
+                    effective_state = "OBSERVED"
+                else:
+                    effective_state = "INCOMPLETE"
+                agent_message = missing_msg or "Falta evidencia obligatoria."
+            else:
+                effective_state = outcome if outcome in ("CONFORMANT", "OBSERVED") else "INCOMPLETE"
+                agent_message = (
+                    "Control registrado como conforme."
+                    if effective_state == "CONFORMANT"
+                    else "Control registrado como observado."
+                )
+
+            if should_create_obs:
+                obs_id = observation_id or f"obs_{session.unit_id.lower()}_{step.step_code.lower()}_{attempt_no:02d}_{op_id[-6:]}"
+                obs_id = re.sub(r"[^A-Za-z0-9_-]", "_", obs_id)[:80]
+                matched_contract = (
+                    match_contract_for_specialty(contracts, step.specialty)
+                    if contracts is not None
+                    else None
+                )
+                assignment = storage.get_site_assignment(session.site_id)
+                outbox_status = "PENDING" if assignment else "PENDING_RECIPIENT"
+                delivery_status: DeliveryStatus = (
+                    "PENDING_DISPATCH" if assignment else "PENDING_RECIPIENT"
+                )
+                outbox_err = None if assignment else "Falta asignar encargado"
+                if assignment is None:
+                    recipient_warning = "Falta asignar encargado"
+
+                obs_record = ObservationRecord(
+                    observation_id=obs_id,
+                    unit_id=session.unit_id,
+                    room_code=inst.room_code,
+                    step_code=inst.step_code,
+                    specialty=step.specialty,
+                    subcontractor_id=matched_contract.subcontractor_id if matched_contract else "",
+                    contract_code=matched_contract.contract_code if matched_contract else "",
+                    clause_ref=matched_contract.clause_ref if matched_contract else "",
+                    sla_hours=matched_contract.sla_hours if matched_contract else 0,
+                    severity=step.severity,
+                    status="OPEN",
+                    summary=inspector_text.strip() or step.title,
+                    recommended_action=step.remediation_template,
+                    evidence_before_url=evidence_urls.get("PHOTO") or evidence_urls.get("AUDIO_TAP", ""),
+                    acoustic_classification=detected_acoustic,
+                    inspector_note=inspector_text.strip(),
+                    created_at=captured_ts,
+                    delivery_status=delivery_status,
+                    origin="FIELD_INSPECTION",
+                    session_id=session_id,
+                    instance_id=instance_id,
+                    review_status="PENDING_REVIEW",
+                    evidence_pending=bool(missing),
+                    contract_match_verified=matched_contract is not None,
+                )
+                created_obs, obs_created = storage.insert_observation_atomic(
+                    record=obs_record,
+                    outbox_ttl_s=proto.globals.outbox_ttl_s,
+                    enqueue_outbox=True,
+                    outbox_initial_status=outbox_status,
+                    outbox_last_error=outbox_err,
+                )
+                if obs_created and assignment is not None:
+                    pending = [
+                        i for i in storage.list_pending_outbox() if i.observation_id == obs_id
+                    ]
+                    if pending:
+                        dispatcher.dispatch_item(pending[0])
+                    created_obs = storage.get_observation(obs_id) or created_obs
+
+        updated_inst = inst.model_copy(
+            update={
+                "is_applicable": is_applicable,
+                "na_reason": na_reason,
+                "control_state": effective_state,
+                "provided_evidence": sorted(provided_kinds),
+                "evidence_urls": evidence_urls,
+                "latest_attempt_id": attempt_id,
+                "deferred_reason": deferred_reason,
+                "exception_authorized_by": exception_authorized_by.strip() or inst.exception_authorized_by,
+                "updated_at": now_iso,
+            }
+        )
+        attempt = ControlAttempt(
+            attempt_id=attempt_id,
+            instance_id=instance_id,
+            attempt_no=attempt_no,
+            actor_id=actor_id,
+            captured_at_local=captured_ts,
+            evaluation_outcome=effective_state,
+            evidence_ids=evidence_ids,
+            ai_indication=ai_indication,
+            human_confirmation_text=inspector_text,
+            reason=reason,
+            content_sha256=content_sha256,
+        )
+        storage.record_control_attempt_and_update(attempt, updated_inst)
+
+        snapshot = _build_session_snapshot(session_id)
+        response_payload = {
+            "idempotent_replay": False,
+            "agent_message": agent_message,
+            "missing_evidence": missing,
+            "recipient_warning": recipient_warning or snapshot["recipient_warning"],
+            "acoustic_result": acoustic_result_dict,
+            "photo_quality": photo_quality_dict,
+            "control": updated_inst.model_dump(),
+            "observation": created_obs.model_dump() if created_obs else None,
+            "metrics": snapshot["metrics"],
+            "next_control": snapshot["next_control"],
+            "omitted_controls": snapshot["omitted_controls"],
+        }
+        storage.save_idempotency(op_id, content_sha256, response_payload)
+        await hub.broadcast(
+            {"type": "session.updated", "session_id": session_id, "metrics": snapshot["metrics"]}
+        )
+        return JSONResponse(status_code=201, content=response_payload)
+
+    @app.post("/api/v1/sessions/{session_id}/reports")
+    async def create_session_report(
+        session_id: str,
+        req: CreateReportRequest | None = None,
+    ) -> JSONResponse:
+        """Emite una nueva versión inmutable del informe dirigido al encargado de obra."""
+        _ = req or CreateReportRequest()
+        session = storage.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Sesión no encontrada.")
+        controls = storage.list_control_instances(session_id)
+        metrics = compute_session_metrics(controls)
+        omitted = list_omitted_controls(controls)
+        observations = storage.list_observations(session_id=session_id, include_seed=False)
+        assignment = storage.get_site_assignment(session.site_id)
+
+        report_state: ReportState = "COMPLETE" if metrics.pending_p == 0 else "PARTIAL"
+        version_no = storage.next_report_version(session_id)
+        report_id = f"rep_{session_id}_v{version_no}"
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        recipient_warning = None if assignment else "Falta asignar encargado"
+        delivery_status: DeliveryStatus = (
+            "PENDING_RECIPIENT"
+            if assignment is None
+            else ("LOCAL_ONLY" if dispatcher.offline_mode else "ALERT_SENT")
+        )
+
+        findings = [
+            {
+                "observation_id": o.observation_id,
+                "instance_id": o.instance_id,
+                "room_code": o.room_code,
+                "step_code": o.step_code,
+                "severity": o.severity,
+                "review_status": o.review_status,
+                "evidence_pending": o.evidence_pending,
+                "inspector_text": o.inspector_note or o.summary,
+                "ai_indication": o.acoustic_classification,
+                "evidence_before_url": o.evidence_before_url,
+                "evidence_after_url": o.evidence_after_url,
+                "contract_verified": o.contract_match_verified,
+                "contract_code": o.contract_code if o.contract_match_verified else None,
+                "clause_ref": o.clause_ref if o.contract_match_verified else None,
+            }
+            for o in observations
+        ]
+
+        report = InspectionReportVersion(
+            report_id=report_id,
+            session_id=session_id,
+            version_no=version_no,
+            report_state=report_state,
+            site_id=session.site_id,
+            unit_id=session.unit_id,
+            room_codes=session.room_codes,
+            inspector_id=session.inspector_id,
+            protocol_version=session.protocol_version,
+            recipient_name=assignment.manager_name if assignment else None,
+            recipient_channel=assignment.manager_channel if assignment else None,
+            recipient_warning=recipient_warning,
+            metrics=metrics,
+            omitted_controls=omitted,
+            findings=findings,
+            scope_limitation_note=(
+                f"Métricas válidas exclusivamente para la unidad {session.unit_id} "
+                f"({', '.join(session.room_codes)}); no generalizar al avance total de obra."
+            ),
+            delivery_status=delivery_status,
+            created_at=now_iso,
+        )
+        storage.save_report_version(report)
+        await hub.broadcast({"type": "report.created", "report": report.model_dump()})
+        return JSONResponse(status_code=201, content=report.model_dump())
+
+    @app.get("/api/v1/manager/inbox")
+    async def manager_inbox(site_id: str | None = Query(default=None)) -> dict[str, Any]:
+        """Bandeja del encargado: informes versionados y hallazgos pendientes de revisión."""
+        reports = storage.list_reports()
+        if site_id:
+            reports = [r for r in reports if r.site_id == site_id]
+        obs = storage.list_observations(include_seed=False)
+        pending_review = [o for o in obs if o.review_status != "CLOSED_BY_HUMAN"]
+        assignments = storage.list_site_assignments()
+        return {
+            "site_assignments": [a.model_dump() for a in assignments],
+            "reports_count": len(reports),
+            "pending_review_count": len(pending_review),
+            "reports": [r.model_dump() for r in reports],
+            "pending_observations": [o.model_dump() for o in pending_review],
+        }
+
+    # --- Rutas clásicas conservadas y alineadas a Revisión 3 ---
 
     @app.post("/api/v1/inspections/analyze-tap")
     async def analyze_tap(audio: UploadFile = File(...)) -> dict[str, Any]:
-        """Analiza audio WAV PCM 16-bit del golpe en cerámica mediante FFT."""
         data = await audio.read()
         try:
             result = analyze_ceramic_tap_wav(data)
-        except Exception as exc:  # noqa: BLE001 — validación explícita de formato
+        except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return result.model_dump()
 
@@ -194,27 +856,27 @@ def create_app(
         unit_id: str = Form(...),
         room_code: str = Form(...),
         step_code: str = Form(...),
+        site_id: str = Form(default=DEFAULT_SITE_ID),
         inspector_note: str = Form(default=""),
         acoustic_classification: AcousticClassification | None = Form(default=None),
         photo: UploadFile | None = File(default=None),
     ) -> JSONResponse:
-        """Registra observación desde celular, cruza contrato y notifica."""
-        proto, cont = _require_configs()
+        """Registra observación directa; contrato P1 es opcional (no bloquea P0)."""
+        proto = _require_protocols()
         if not SAFE_ID_RE.match(observation_id):
             raise HTTPException(status_code=422, detail="observation_id inválido.")
-
         step = find_step(proto, room_code, step_code)
         if step is None:
             raise HTTPException(
                 status_code=422,
                 detail=f"Paso '{step_code}' no existe en recinto '{room_code}'.",
             )
-        contract = match_contract_for_specialty(cont, step.specialty)
-        if contract is None:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Sin contrato activo para especialidad '{step.specialty}'.",
-            )
+        contract = (
+            match_contract_for_specialty(contracts, step.specialty)
+            if contracts is not None
+            else None
+        )
+        assignment = storage.get_site_assignment(site_id)
 
         photo_quality = None
         evidence_before_url = ""
@@ -229,7 +891,7 @@ def create_app(
                 )
                 saved = vault.save_jpeg(f"{observation_id}_before", raw_photo)
                 evidence_before_url = saved.relative_url
-            except Exception as exc:  # noqa: BLE001 — valida imagen y tamaño
+            except Exception as exc:  # noqa: BLE001
                 raise HTTPException(status_code=422, detail=f"Foto inválida: {exc}") from exc
 
         evaluation = vlm_analyzer.evaluate_finding(
@@ -245,10 +907,10 @@ def create_app(
             room_code=room_code,
             step_code=step_code,
             specialty=step.specialty,
-            subcontractor_id=contract.subcontractor_id,
-            contract_code=contract.contract_code,
-            clause_ref=contract.clause_ref,
-            sla_hours=contract.sla_hours,
+            subcontractor_id=contract.subcontractor_id if contract else "",
+            contract_code=contract.contract_code if contract else "",
+            clause_ref=contract.clause_ref if contract else "",
+            sla_hours=contract.sla_hours if contract else 0,
             severity=step.severity,
             status="OPEN",
             summary=evaluation.summary,
@@ -257,28 +919,27 @@ def create_app(
             acoustic_classification=acoustic_classification,
             inspector_note=inspector_note,
             created_at=now_iso,
-            delivery_status="PENDING_DISPATCH",
+            delivery_status="PENDING_DISPATCH" if assignment else "PENDING_RECIPIENT",
             origin="FIELD_INSPECTION",
+            review_status="PENDING_REVIEW",
+            contract_match_verified=contract is not None,
         )
 
         stored, created = storage.insert_observation_atomic(
             record=obs,
             outbox_ttl_s=proto.globals.outbox_ttl_s,
             enqueue_outbox=True,
+            outbox_initial_status="PENDING" if assignment else "PENDING_RECIPIENT",
+            outbox_last_error=None if assignment else "Falta asignar encargado",
         )
-        if created:
+        if created and assignment is not None:
             pending = [
                 i for i in storage.list_pending_outbox() if i.observation_id == observation_id
             ]
             if pending:
                 dispatcher.dispatch_item(pending[0])
             stored = storage.get_observation(observation_id) or stored
-            await hub.broadcast(
-                {
-                    "type": "observation.created",
-                    "observation": stored.model_dump(),
-                }
-            )
+            await hub.broadcast({"type": "observation.created", "observation": stored.model_dump()})
 
         unit_summary = storage.list_unit_summaries(unit_filter=stored.unit_id)
         handover = unit_summary[0].handover_status if unit_summary else "READY_FOR_HANDOVER"
@@ -287,6 +948,7 @@ def create_app(
             content={
                 "created": created,
                 "unit_handover_status": handover,
+                "recipient_warning": None if assignment else "Falta asignar encargado",
                 "photo_quality": photo_quality.model_dump() if photo_quality else None,
                 "vlm_evaluation": evaluation.model_dump(),
                 "observation": stored.model_dump(),
@@ -300,7 +962,6 @@ def create_app(
         status: ObservationStatus | None = Query(default=None),
         include_seed: bool = Query(default=True),
     ) -> dict[str, Any]:
-        """Lista observaciones de inspección filtrables."""
         items = storage.list_observations(
             unit_id=unit_id,
             subcontractor_id=subcontractor_id,
@@ -310,13 +971,13 @@ def create_app(
         return {"count": len(items), "observations": [i.model_dump() for i in items]}
 
     @app.post("/api/v1/observations/{observation_id}/close")
-    async def close_observation(
+    async def attach_closure_evidence(
         observation_id: str,
         closure_note: str = Form(default=""),
         photo: UploadFile = File(...),
     ) -> dict[str, Any]:
-        """Verifica evidencia de cierre (antes/después) y libera la unidad."""
-        proto, _ = _require_configs()
+        """Adjunta foto posterior. NO cierra automáticamente ni libera la unidad."""
+        proto = _require_protocols()
         existing = storage.get_observation(observation_id)
         if existing is None:
             raise HTTPException(status_code=404, detail="Observación no encontrada.")
@@ -330,7 +991,7 @@ def create_app(
                 max_brightness=proto.globals.max_brightness,
             )
             saved = vault.save_jpeg(f"{observation_id}_after", raw_photo)
-        except Exception as exc:  # noqa: BLE001 — valida foto de cierre
+        except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=422, detail=f"Foto de cierre inválida: {exc}") from exc
 
         verification = vlm_analyzer.verify_closure(
@@ -338,16 +999,13 @@ def create_app(
             photo_quality=quality,
             has_before_photo=bool(existing.evidence_before_url),
         )
-        new_status: ObservationStatus = (
-            "VERIFIED_CLOSED" if verification.approved else "REJECTED_CLOSURE"
-        )
-        closed_at = datetime.now(timezone.utc).isoformat() if verification.approved else None
         updated = storage.update_observation_closure(
             observation_id=observation_id,
-            new_status=new_status,
+            new_status="CLOSURE_SUBMITTED" if verification.approved else "REJECTED_CLOSURE",
+            review_status="CLOSURE_EVIDENCE_ATTACHED" if verification.approved else "PENDING_REVIEW",
             evidence_after_url=saved.relative_url,
             closure_note=closure_note,
-            closed_at=closed_at,
+            closed_at=None,
         )
         assert updated is not None
         unit_summary = storage.list_unit_summaries(unit_filter=updated.unit_id)
@@ -363,30 +1021,68 @@ def create_app(
             "verification": verification.model_dump(),
             "photo_quality": quality.model_dump(),
             "unit_handover_status": handover,
+            "auto_closed": False,
             "observation": updated.model_dump(),
         }
 
-    @app.get("/api/v1/evidence/{file_id}.jpg")
-    async def get_evidence(file_id: str) -> FileResponse:
-        """Sirve únicamente evidencia JPEG dentro del directorio autorizado."""
+    @app.post("/api/v1/observations/{observation_id}/review")
+    async def review_observation_human(
+        observation_id: str,
+        payload: HumanReviewDecision,
+        x_actor_role: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        """Decisión humana autorizada para cerrar o reabrir una observación."""
+        if payload.actor_role not in AUTHORIZED_REVIEW_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo QUALITY_LEAD o SITE_MANAGER pueden cerrar o reabrir hallazgos.",
+            )
+        if x_actor_role is not None and x_actor_role not in AUTHORIZED_REVIEW_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail="Encabezado X-Actor-Role no autorizado para cerrar o reabrir hallazgos.",
+            )
+        updated = storage.record_human_review(
+            observation_id=observation_id,
+            decision=payload.decision,
+            actor_id=payload.actor_id,
+            rationale=payload.rationale,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Observación no encontrada.")
+        unit_summary = storage.list_unit_summaries(unit_filter=updated.unit_id)
+        handover = unit_summary[0].handover_status if unit_summary else "READY_FOR_HANDOVER"
+        await hub.broadcast(
+            {
+                "type": "observation.reviewed",
+                "observation": updated.model_dump(),
+                "unit_handover_status": handover,
+            }
+        )
+        return {
+            "unit_handover_status": handover,
+            "observation": updated.model_dump(),
+        }
+
+    @app.get("/api/v1/evidence/{file_id}.{ext}")
+    async def get_evidence(file_id: str, ext: str) -> FileResponse:
         try:
-            target = vault.resolve_safe_path(file_id)
+            target = vault.resolve_safe_path(file_id, ext=ext)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not target.exists():
             raise HTTPException(status_code=404, detail="Evidencia no encontrada.")
-        return FileResponse(path=target, media_type="image/jpeg")
+        media = "image/jpeg" if ext == "jpg" else "audio/wav"
+        return FileResponse(path=target, media_type=media)
 
     @app.get("/api/v1/units")
     async def list_units() -> dict[str, Any]:
-        """Retorna el estado de entrega de todas las unidades."""
         units = storage.list_unit_summaries()
         return {"count": len(units), "units": [u.model_dump() for u in units]}
 
     @app.get("/api/v1/subcontractors/scorecard")
     async def get_scorecards() -> dict[str, Any]:
-        """Retorna el índice auditable de recontratación con nivel de certeza N."""
-        _, cont = _require_configs()
+        cont = _require_contracts()
         all_obs = storage.list_observations(include_seed=True)
         grouped = storage.list_inspected_units_by_subcontractor()
         cards = [
@@ -400,26 +1096,42 @@ def create_app(
         return {
             "contracts_version": cont.contracts_version,
             "scorecards": [c.model_dump() for c in cards],
+            "note": "Módulo complementario de calidad histórica (no mide completitud contractual).",
         }
 
     @app.post("/api/v1/reports/reception")
     async def create_reception_report(
         body: ReceptionReportRequest | None = None,
     ) -> dict[str, Any]:
-        """Genera el acta consolidada de recepción, retenciones y ranking."""
-        proto, cont = _require_configs()
+        proto = _require_protocols()
+        cont = _require_contracts()
         req = body or ReceptionReportRequest()
         builder = ReceptionReportBuilder(storage=storage, protocols=proto, contracts=cont)
         return builder.build(unit_filter=req.unit_id).model_dump()
 
     @app.websocket("/ws/live")
     async def websocket_live(ws: WebSocket) -> None:
-        """Canal WebSocket no bloqueante para actualizaciones en tiempo real."""
         await hub.connect(ws)
         try:
             while True:
                 await ws.receive_text()
         except WebSocketDisconnect:
             hub.disconnect(ws)
+
+    # Servir PWA compilada si existe frontend/dist/index.html
+    dist_dir = cfg.frontend_dist_dir.resolve()
+    if (dist_dir / "index.html").exists():
+        assets_dir = dist_dir / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+        @app.get("/{full_path:path}")
+        async def serve_spa(full_path: str) -> FileResponse:
+            if full_path.startswith(("api/", "ws/")):
+                raise HTTPException(status_code=404, detail="Ruta API no encontrada.")
+            candidate = (dist_dir / full_path).resolve()
+            if full_path and dist_dir in candidate.parents and candidate.is_file():
+                return FileResponse(path=candidate)
+            return FileResponse(path=dist_dir / "index.html")
 
     return app

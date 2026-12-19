@@ -10,23 +10,15 @@ import numpy as np
 from aguila.domain.models import AcousticTapResult
 
 MIN_RMS_ENERGY = 250.0
+CLIPPING_SAMPLE_THRESHOLD = 32700
+CLIPPING_RATIO_LIMIT = 0.01
 
 
 def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
     """Analiza un audio WAV PCM 16-bit del golpe en cerámica mediante FFT.
 
-    Separación orientativa:
-    - Energía concentrada en 200-900 Hz con centroide bajo (<1100 Hz) sugiere
-      resonancia hueca (``HOLLOW_SUSPECTED``).
-    - Energía mayor en frecuencias altas con centroide >=1300 Hz sugiere apoyo
-      macizo (``SOLID_LIKELY``).
-    - Silencio o espectro ambiguo retorna ``INCONCLUSIVE_NOISE``.
-
-    Args:
-        wav_bytes: Contenido binario de archivo WAV PCM 16-bit.
-
-    Returns:
-        AcousticTapResult con métricas transparentes y mensaje guía.
+    Incluye validación de saturación/clipping y silencio. El resultado es un
+    indicio técnico sujeto siempre a confirmación del inspector.
     """
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         sample_width = wf.getsampwidth()
@@ -46,6 +38,24 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
 
     duration_s = float(len(samples) / sample_rate)
     rms_energy = float(np.sqrt(np.mean(samples**2)))
+    clipped_ratio = float(np.mean(np.abs(samples) >= CLIPPING_SAMPLE_THRESHOLD))
+    clipping_detected = clipped_ratio > CLIPPING_RATIO_LIMIT
+
+    if clipping_detected:
+        return AcousticTapResult(
+            classification="INCONCLUSIVE_NOISE",
+            low_band_ratio=0.0,
+            spectral_centroid_hz=0.0,
+            rms_energy=round(rms_energy, 2),
+            duration_s=round(duration_s, 3),
+            sample_rate_hz=sample_rate,
+            confidence=0.2,
+            clipping_detected=True,
+            guidance_message=(
+                "Audio saturado (clipping detectado). Aleja el teléfono unos 20-30 cm "
+                "y vuelve a grabar el golpe durante 3 segundos."
+            ),
+        )
 
     if rms_energy < MIN_RMS_ENERGY:
         return AcousticTapResult(
@@ -56,6 +66,7 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
             duration_s=round(duration_s, 3),
             sample_rate_hz=sample_rate,
             confidence=0.2,
+            clipping_detected=False,
             guidance_message=(
                 "Señal insuficiente o silencio detectado. Golpea la cerámica con firmeza "
                 "a 10-20 cm del micrófono y vuelve a grabar 3 segundos."
@@ -81,6 +92,7 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
             duration_s=round(duration_s, 3),
             sample_rate_hz=sample_rate,
             confidence=0.25,
+            clipping_detected=False,
             guidance_message="No se detectó energía útil en banda 200-4000 Hz. Repite el golpe.",
         )
 
@@ -99,9 +111,10 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
             duration_s=round(duration_s, 3),
             sample_rate_hz=sample_rate,
             confidence=confidence,
+            clipping_detected=False,
             guidance_message=(
-                "Se detecta resonancia grave compatible con cerámica hueca. "
-                "Toma una foto del paño y abre observación para revisión de adherencia."
+                "Indicio acústico compatible con cerámica hueca (sujeto a tu confirmación). "
+                "Toma una foto del paño para completar el control."
             ),
         )
 
@@ -115,9 +128,10 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
             duration_s=round(duration_s, 3),
             sample_rate_hz=sample_rate,
             confidence=confidence,
+            clipping_detected=False,
             guidance_message=(
-                "Respuesta aguda compatible con buen asentamiento. "
-                "Registra foto de respaldo y continúa al siguiente paso."
+                "Indicio acústico compatible con buen asentamiento. "
+                "Adjunta foto de respaldo y confirma el estado del control."
             ),
         )
 
@@ -129,6 +143,7 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
         duration_s=round(duration_s, 3),
         sample_rate_hz=sample_rate,
         confidence=0.4,
+        clipping_detected=False,
         guidance_message=(
             "Resultado acústico ambiguo o con ruido de obra. Repite el golpe "
             "evitando eco/conversaciones o confirma manualmente."

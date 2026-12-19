@@ -1,4 +1,4 @@
-"""Interfaz VLM y analizador determinista offline para hallazgos y cierres."""
+"""Interfaz VLM y analizador determinista offline para hallazgos y evidencia posterior."""
 
 from __future__ import annotations
 
@@ -31,11 +31,11 @@ class VlmAnalyzer(Protocol):
         photo_quality: PhotoQualityResult,
         has_before_photo: bool,
     ) -> ClosureVerificationResult:
-        """Evalúa la evidencia de cierre (antes vs después)."""
+        """Evalúa únicamente calidad técnica de foto posterior (no cierra observación)."""
 
 
 class DeterministicOfflineAnalyzer:
-    """Analizador local offline (<10 ms) que nunca realiza llamadas externas."""
+    """Analizador local offline (<10 ms) que nunca cierra observaciones automáticamente."""
 
     def evaluate_finding(
         self,
@@ -47,7 +47,8 @@ class DeterministicOfflineAnalyzer:
         """Consolida hallazgo con reglas transparentes sin inventar defectos ocultos."""
         if acoustic_classification == "HOLLOW_SUSPECTED":
             summary = (
-                f"{step.title}: análisis acústico detectó resonancia hueca sospechosa."
+                f"{step.title}: indicio acústico compatible con cerámica hueca "
+                "(sujeto a confirmación del inspector)."
             )
             confirmed = True
             confidence = 0.8
@@ -56,7 +57,7 @@ class DeterministicOfflineAnalyzer:
             confirmed = True
             confidence = 0.72
         else:
-            summary = f"{step.title}: observación registrada para verificación técnica."
+            summary = f"{step.title}: observación registrada para revisión humana."
             confirmed = True
             confidence = 0.65
 
@@ -81,26 +82,29 @@ class DeterministicOfflineAnalyzer:
         photo_quality: PhotoQualityResult,
         has_before_photo: bool,
     ) -> ClosureVerificationResult:
-        """Aprueba cierre únicamente si la foto posterior cumple calidad mínima."""
+        """Valida calidad de la foto posterior sin acreditar subsanación."""
         if not photo_quality.is_acceptable:
             return ClosureVerificationResult(
                 source="OFFLINE_DETERMINISTIC",
                 approved=False,
                 confidence=0.35,
                 notes=(
-                    "Cierre rechazado: la foto posterior no cumple calidad mínima "
-                    f"({'; '.join(photo_quality.issues)})."
+                    "Foto posterior con calidad insuficiente para revisión "
+                    f"({'; '.join(photo_quality.issues)}). El hallazgo permanece pendiente."
                 ),
             )
         comparison_note = (
-            "Comparación antes/después preparada para revisión humana."
+            "Evidencia antes/después lista para revisión humana autorizada."
             if has_before_photo
-            else "Sin foto previa; cierre respaldado por foto posterior nítida."
+            else "Sin foto previa; evidencia posterior nítida adjuntada para revisión humana."
         )
-        detail = f" Nota subcontratista: {closure_note.strip()}" if closure_note.strip() else ""
+        detail = f" Nota: {closure_note.strip()}" if closure_note.strip() else ""
         return ClosureVerificationResult(
             source="OFFLINE_DETERMINISTIC",
             approved=True,
             confidence=0.82,
-            notes=f"Evidencia de cierre válida (modo offline). {comparison_note}{detail}",
+            notes=(
+                "Foto posterior aceptada técnicamente. NO acredita cierre automático: "
+                f"requiere decisión humana autorizada. {comparison_note}{detail}"
+            ),
         )
