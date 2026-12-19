@@ -120,3 +120,25 @@ def test_agent_turn_falls_back_cleanly_when_remote_llm_fails(
     body = res.json()
     assert body["engine"] == "DETERMINISTIC_FALLBACK"
     assert body["citations"][0]["rule_id"] == "CDT-CER-01"
+
+
+def test_reconcile_remote_action_promotes_explicit_finding_and_keeps_normative_questions_none() -> None:
+    from aguila.backend.agent import _reconcile_remote_action
+
+    assert _reconcile_remote_action(
+        "Palmeta soplada en muro ducha, abre hallazgo",
+        "NONE",
+        {},
+    ) == ("OPEN_FINDING", {"note": "Palmeta soplada en muro ducha, abre hallazgo"})
+
+    assert _reconcile_remote_action(
+        "¿Qué dice la norma sobre hallazgo de cerámica soplada?",
+        "NONE",
+        {},
+    ) == ("NONE", {})
+
+    assert _reconcile_remote_action(
+        "Marca este paso como conforme",
+        "NONE",
+        {},
+    ) == ("MARK_CONFORMANT", {})

@@ -14,11 +14,12 @@ from pydantic import BaseModel
 OLLAMA_URL = os.getenv("AGUILA_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 NODE_TOKEN = os.getenv("AGUILA_INFERENCE_TOKEN", "").strip()
 WHISPER_MODEL_NAME = os.getenv("AGUILA_WHISPER_MODEL", "small")
-WHISPER_DEVICE = os.getenv("AGUILA_WHISPER_DEVICE", "cuda")
+WHISPER_DEVICE = os.getenv("AGUILA_WHISPER_DEVICE", "cpu")
 WHISPER_COMPUTE = os.getenv("AGUILA_WHISPER_COMPUTE", "int8")
 
 app = FastAPI(title="Águila Inference Node (GTX 1660)", version="1.0.0")
 _whisper_model: Any = None
+_whisper_active_device: str = WHISPER_DEVICE
 
 
 def _check_auth(authorization: str | None) -> None:
@@ -29,23 +30,35 @@ def _check_auth(authorization: str | None) -> None:
         raise HTTPException(status_code=401, detail="Token inválido.")
 
 
-def _get_whisper() -> Any:
-    global _whisper_model
-    if _whisper_model is None:
-        from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+def _load_whisper(device: str, compute_type: str) -> Any:
+    from faster_whisper import WhisperModel  # type: ignore[import-not-found]
 
-        _whisper_model = WhisperModel(
-            WHISPER_MODEL_NAME,
-            device=WHISPER_DEVICE,
-            compute_type=WHISPER_COMPUTE,
-        )
+    return WhisperModel(
+        WHISPER_MODEL_NAME,
+        device=device,
+        compute_type=compute_type,
+    )
+
+
+def _get_whisper() -> Any:
+    global _whisper_model, _whisper_active_device
+    if _whisper_model is None:
+        try:
+            _whisper_model = _load_whisper(WHISPER_DEVICE, WHISPER_COMPUTE)
+            _whisper_active_device = WHISPER_DEVICE
+        except (RuntimeError, OSError):
+            if WHISPER_DEVICE == "cpu":
+                raise
+            _whisper_model = _load_whisper("cpu", "int8")
+            _whisper_active_device = "cpu"
     return _whisper_model
 
 
 class ChatRequest(BaseModel):
-    model: str = "qwen2.5:3b"
+    model: str = "gemma4:e2b"
     messages: list[dict[str, str]]
     format: dict[str, Any] | str | None = None
+    think: bool | None = None
 
 
 @app.get("/health")
@@ -74,7 +87,7 @@ async def health() -> dict[str, Any]:
         "ollama_models": models,
         "faster_whisper_installed": whisper_installed,
         "whisper_model": WHISPER_MODEL_NAME,
-        "whisper_device": WHISPER_DEVICE,
+        "whisper_device": _whisper_active_device,
     }
 
 
@@ -94,13 +107,26 @@ async def transcribe(
         tmp_path = Path(tmp.name)
 
     try:
+        global _whisper_model, _whisper_active_device
         model = _get_whisper()
-        segments, _ = model.transcribe(
-            str(tmp_path),
-            language="es",
-            vad_filter=True,
-        )
-        text = " ".join(seg.text.strip() for seg in segments).strip()
+        try:
+            segments, _ = model.transcribe(
+                str(tmp_path),
+                language="es",
+                vad_filter=True,
+            )
+            text = " ".join(seg.text.strip() for seg in segments).strip()
+        except (RuntimeError, OSError):
+            if _whisper_active_device == "cpu":
+                raise
+            _whisper_model = _load_whisper("cpu", "int8")
+            _whisper_active_device = "cpu"
+            segments, _ = _whisper_model.transcribe(
+                str(tmp_path),
+                language="es",
+                vad_filter=True,
+            )
+            text = " ".join(seg.text.strip() for seg in segments).strip()
         return {"text": text}
     except ImportError as exc:
         raise HTTPException(
@@ -126,8 +152,10 @@ async def chat(
     }
     if body.format is not None:
         payload["format"] = body.format
+    if body.think is not None:
+        payload["think"] = body.think
     try:
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             res = await client.post(f"{OLLAMA_URL}/api/chat", json=payload)
         if not res.is_success:
             raise HTTPException(status_code=502, detail=f"Ollama HTTP {res.status_code}")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import unicodedata
@@ -12,6 +13,8 @@ import httpx
 from pydantic import BaseModel, Field
 
 from aguila.domain.normativa_catalog import NormativeCatalog, NormativeRule
+
+logger = logging.getLogger("aguila.agent")
 
 AgentAction = Literal[
     "NONE",
@@ -40,6 +43,9 @@ SYSTEM_PROMPT = (
     "Reglas de seguridad inviolables: nunca instruyas a presurizar instalaciones (RIDAA-R03), "
     "abrir tableros o cajas energizadas (RIC-E04, RIC-E07) ni tocar conductores. "
     "Nunca cierres hallazgos automáticamente ni declares incumplimiento jurídico definitivo desde una foto. "
+    "Si el inspector reporta un defecto o pide abrir/registrar un hallazgo, usa 'action': 'OPEN_FINDING' y resume la falla en 'note'. "
+    "Si pide marcar el paso conforme/ok, usa 'MARK_CONFORMANT'. "
+    "Si pide foto, 'TRIGGER_PHOTO'. Si pide golpe acústico, 'TRIGGER_TAP_TEST'. "
     "Si es solo una pregunta normativa o consulta, usa 'action': 'NONE'. "
     "Solo usa NEXT_CONTROL si el inspector pide explícitamente avanzar o pasar al siguiente paso."
 )
@@ -97,6 +103,46 @@ def _to_citation(rule: NormativeRule) -> NormativeCitation:
     )
 
 
+def _reconcile_remote_action(
+    transcript: str,
+    action: AgentAction,
+    args: dict[str, str],
+) -> tuple[AgentAction, dict[str, str]]:
+    """Corrige acciones ambiguas del LLM pequeño sin vulnerar consultas normativas."""
+    norm_msg = _norm(transcript)
+    is_norm_question = "?" in transcript or bool(
+        re.search(
+            r"\b(norma|tolerancia|dice|oguc|ric|ridaa|cdt|altura|ancho|presion|ceja|cuanto|cuanta|pide|exige|permitid)\b",
+            norm_msg,
+        )
+    )
+    if (
+        is_norm_question
+        and action == "NEXT_CONTROL"
+        and not any(k in norm_msg for k in ("siguiente", "avanza", "salta"))
+    ):
+        return "NONE", args
+
+    updated_args = dict(args)
+    if action == "NONE" and not is_norm_question:
+        if (
+            re.search(
+                r"\b(abre|abrir|registra|registrar|crea|crear|genera|generar|marca|marcar|reporta|reportar|anota|anotar)\s+(un\s+|una\s+)?(hallazgo|observacion|defecto|falla)\b",
+                norm_msg,
+            )
+            or "hallazgo" in norm_msg
+        ):
+            updated_args["note"] = updated_args.get("note") or transcript
+            return "OPEN_FINDING", updated_args
+        if re.search(
+            r"\b(marca|marcar|deja|dejar|esta|todo)\s+(?:este\s+paso\s+|el\s+paso\s+)?(como\s+)?(conforme|ok|aprobado|bien)\b",
+            norm_msg,
+        ):
+            return "MARK_CONFORMANT", updated_args
+
+    return action, updated_args
+
+
 def _apply_safety_guardrails(response: AgentTurnResponse) -> AgentTurnResponse:
     """Fuerza invariantes de seguridad y confirmación humana tras cualquier motor."""
     updates: dict[str, Any] = {}
@@ -141,8 +187,8 @@ class ConversationalAgentService:
         self.model_name = (
             model_name
             if model_name is not None
-            else os.getenv("AGUILA_LLM_MODEL", "qwen2.5:3b")
-        ).strip() or "qwen2.5:3b"
+            else os.getenv("AGUILA_LLM_MODEL", "gemma4:e2b")
+        ).strip() or "gemma4:e2b"
 
     def status(self) -> dict[str, Any]:
         return {
@@ -233,7 +279,7 @@ class ConversationalAgentService:
             ],
             "mensaje_inspector": transcript,
         }
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.model_name,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
@@ -241,8 +287,10 @@ class ConversationalAgentService:
             ],
             "format": RemoteLlmReply.model_json_schema(),
         }
+        if "gemma4" in self.model_name.lower():
+            payload["think"] = False
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
+            async with httpx.AsyncClient(timeout=24.0) as client:
                 res = await client.post(
                     f"{self.inference_url}/chat",
                     headers=self._auth_headers(),
@@ -250,25 +298,29 @@ class ConversationalAgentService:
                 )
             if not res.is_success:
                 return None
-            raw_content = res.json().get("message", {}).get("content", "")
+            body = res.json()
+            message = body.get("message") or {}
+            total_duration = body.get("total_duration") or 0
+            eval_count = int(body.get("eval_count") or 0)
+            eval_duration = body.get("eval_duration") or 0
+            tok_per_s = round(eval_count / (eval_duration / 1e9), 1) if eval_duration > 0 else 0.0
+            thinking_text = message.get("thinking") or ""
+            logger.info(
+                "remote_chat model=%s total_ms=%.0f eval_count=%d tok_per_s=%.1f thinking_chars=%d",
+                self.model_name,
+                total_duration / 1e6,
+                eval_count,
+                tok_per_s,
+                len(thinking_text),
+            )
+            raw_content = message.get("content", "")
             parsed = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
             slim = RemoteLlmReply.model_validate(parsed)
             reply_text = slim.speech_reply.strip()
             if not reply_text or "requires_confirmation" in reply_text.lower():
                 return None
             args = {"note": slim.note.strip()} if slim.note.strip() else {}
-            norm_msg = _norm(transcript)
-            is_norm_question = "?" in transcript or bool(
-                re.search(
-                    r"\b(norma|tolerancia|dice|oguc|ric|ridaa|cdt|altura|ancho|presion|ceja|cuanto|cuanta|pide|exige|permitid)\b",
-                    norm_msg,
-                )
-            )
-            action = slim.action
-            if is_norm_question and action == "NEXT_CONTROL" and not any(
-                k in norm_msg for k in ("siguiente", "avanza", "salta")
-            ):
-                action = "NONE"
+            action, args = _reconcile_remote_action(transcript, slim.action, args)
             return AgentTurnResponse(
                 transcript=transcript,
                 speech_reply=reply_text,
