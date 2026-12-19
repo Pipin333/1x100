@@ -1,0 +1,71 @@
+/* =====================================================================
+   PALETA DE MARCA PROVISIONAL (pendiente de definición final del equipo)
+   Para aplicar la marca definitiva, modificar únicamente estos tokens.
+   ===================================================================== */
+:root {
+  --brand-primary: #1e3a5f;         /* Neutro industrial provisional (contraste >10:1 con blanco) */
+  --brand-primary-strong: #132844;
+  --brand-primary-soft: #e8eff7;
+  --brand-accent: #b84d08;          /* Acento provisional alto contraste (>5:1 con blanco) */
+  --brand-accent-soft: #fff2e6;
+
+  /* Diferenciación sutil por rol */
+  --role-inspector-accent: var(--brand-primary);
+  --role-inspector-tint: var(--brand-primary-soft);
+  --role-manager-accent: #0f5c5c;
+  --role-manager-tint: #e6f4f4;
+
+  /* Diferenciación visual por tipo de tarea */
+  --task-acoustic-accent: #7c3aed;
+  --task-acoustic-soft: #f3ecff;
+  --task-physical-accent: #b45309;
+  --task-physical-soft: #fef3c7;
+  --task-visual-accent: #0369a1;
+  --task-visual-soft: #e0f2fe;
+
+  /* Superficies y luminancia de alto contraste para sol directo */
+  --surface-canvas: #eef2f6;
+  --surface-card: #ffffff;
+  --surface-subtle: #f8fafc;
+  --surface-elevated: #ffffff;
+  --border-subtle: #cbd5e1;
+  --border-strong: #94a3b8;
+
+  /* Tintas (contraste >7:1 en texto clave sobre blanco) */
+  --ink-primary: #0f172a;
+  --ink-secondary: #334155;
+  --ink-muted: #475569;
+  --ink-on-dark: #ffffff;
+
+  /* Estados semánticos fijos de obra (no dependen de la marca) */
+  --status-ok: #15803d;
+  --status-ok-bg: #dcfce7;
+  --status-warn: #a16207;
+  --status-warn-bg: #fef3c7;
+  --status-danger: #b91c1c;
+  --status-danger-bg: #fee2e2;
+  --status-info: #1d4ed8;
+  --status-info-bg: #dbeafe;
+
+  /* Escala modular 4/8px y radios */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  /* Tipografía fluida (mínimo 16px en cuerpo legible en terreno) */
+  --text-base: clamp(1rem, 0.96rem + 0.25vw, 1.0625rem);
+  --text-lg: clamp(1.125rem, 1.05rem + 0.4vw, 1.25rem);
+  --text-xl: clamp(1.25rem, 1.15rem + 0.6vw, 1.5rem);
+
+  /* Curvas de transición */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow-active: 0 10px 26px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
