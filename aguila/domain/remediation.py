@@ -26,6 +26,7 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from aguila.domain.models import InspectionStepDefinition, ObservationRecord
+from aguila.domain.obra_contexto import ContextoObra, ObraContexto
 
 AVISO_ESTIMADOS = (
     "Estimados de referencia con datos de ejemplo: no son cotización ni programación "
@@ -161,6 +162,8 @@ class RemediationProposal(BaseModel):
     requiere_eleccion_humana: Literal[True] = True
     aviso: str = AVISO_ESTIMADOS
     engine: Literal["REMOTE_LLM", "DETERMINISTIC_FALLBACK"] = "DETERMINISTIC_FALLBACK"
+    # Gantt y presupuesto de la obra (si está cargada y la unidad le pertenece).
+    contexto_obra: ContextoObra | None = None
 
 
 class ResourceLine(BaseModel):
@@ -222,6 +225,7 @@ class RemediationPlan(BaseModel):
     recursos: ResourcePlan
     presupuesto: BudgetSummary
     programacion: ScheduleSummary
+    contexto_obra: ContextoObra | None = None
     aviso: str = AVISO_ESTIMADOS
 
 
@@ -310,11 +314,18 @@ def _iso(moment: datetime) -> str:
 class RemediationPlanner:
     """Arma opciones y planes deterministas desde los playbooks."""
 
-    def __init__(self, config: PlaybooksConfig, *, demo_dias_habiles: bool = False) -> None:
+    def __init__(
+        self,
+        config: PlaybooksConfig,
+        *,
+        demo_dias_habiles: bool = False,
+        obra: ObraContexto | None = None,
+    ) -> None:
         """``demo_dias_habiles``: solo para la demo, todos los días cuentan como hábiles
         (horario del lunes), así un hallazgo de fin de semana se programa igual que uno
         de día hábil. En obra real queda en False y rige la jornada del YAML."""
         self.config = config
+        self.obra = obra
         self.tz = resolve_timezone(config.zona_horaria)
         self.demo_dias_habiles = demo_dias_habiles
         windows = config.jornada
@@ -431,6 +442,8 @@ class RemediationPlanner:
             for o in defs
         ]
         rec_id, motivo = self._recommend(defs, options)
+        contexto = self._contexto_obra(observation, defs, start)
+        motivo = self._motivo_con_obra(motivo, rec_id, options, contexto)
         for opt in options:
             opt.recomendada = opt.option_id == rec_id
             opt.justificacion = self._default_justification(opt, rec_id, motivo)
@@ -443,7 +456,62 @@ class RemediationPlanner:
             recomendacion_id=rec_id,
             motivo_recomendacion=motivo,
             plazo_contractual_vence=_iso(deadline) if deadline else None,
+            contexto_obra=contexto,
         )
+
+    @staticmethod
+    def _motivo_con_obra(
+        motivo: str,
+        rec_id: str,
+        options: list[RemediationOption],
+        contexto: ContextoObra | None,
+    ) -> str:
+        """Agrega el aviso de ruta crítica al motivo. No cambia la opción recomendada:
+        la persona decide si prioriza plazo de obra o solución técnica."""
+        if contexto is None:
+            return motivo
+        impactos = {i.option_id: i for i in contexto.impactos}
+        rec = impactos.get(rec_id)
+        if rec is None or rec.atraso_potencial_dh == 0:
+            return motivo
+        en_plazo = [
+            o for o in options
+            if o.option_id != rec_id and o.resumen.cumple_plazo_contractual is not False
+        ]
+        mas_rapida = min(
+            en_plazo, key=lambda o: impactos[o.option_id].dias_obra, default=None
+        )
+        texto = (
+            f"{motivo} Ojo: la actividad {contexto.actividad.edt} va en ruta crítica y esta "
+            f"opción ocupa {rec.dias_obra} día(s) el recinto."
+        )
+        if mas_rapida and impactos[mas_rapida.option_id].dias_obra < rec.dias_obra:
+            texto += (
+                f" «{mas_rapida.titulo}» ocupa {impactos[mas_rapida.option_id].dias_obra} "
+                "día(s), si la condición de la palmeta lo permite."
+            )
+        return texto
+
+    # Contexto de obra (Gantt y presupuesto) -----------------------------
+
+    def _contexto_obra(
+        self, observation: ObservationRecord, defs: list[OptionDef], start: datetime
+    ) -> ContextoObra | None:
+        """Cruza el hallazgo con la obra: actividad, holgura, partida e impacto por opción."""
+        if self.obra is None:
+            return None
+        ctx = self.obra.contexto(observation.unit_id, observation.step_code, observation.specialty)
+        if ctx is None:
+            return None
+        for option in defs:
+            sched = self._schedule(option, observation, start)
+            m2 = sum(m.cantidad for m in option.recursos.tecnicos if m.unidad == "m2") or None
+            ctx.impactos.append(
+                ObraContexto.impacto_opcion(
+                    ctx, option.option_id, option.titulo, sched.inicio, sched.termino, m2
+                )
+            )
+        return ctx
 
     @staticmethod
     def _recommend(
@@ -490,6 +558,7 @@ class RemediationPlanner:
         budget = self._budget(option, observation)
         lines = budget.partidas
         return RemediationPlan(
+            contexto_obra=self._contexto_obra(observation, [option], start),
             observation_id=observation.observation_id,
             option_id=option.option_id,
             titulo=option.titulo,

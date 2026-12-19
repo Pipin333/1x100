@@ -36,9 +36,23 @@ API:
 
 **Cobertura:** playbooks detallados para `CERAMICA_ADHERENCIA` (3 opciones: reposición puntual, inyección de resina, recambio del paño), `SELLO_SILICONA_TINA` (2) y `BANO_ACCESIBLE` (2, barra de apoyo fuera de medida; se activa cuando entre el cruce normativo del PR 21). Cualquier otro paso recibe 2 opciones genéricas desde su `remediation_template` (reparación según protocolo o visita de especialista), marcadas como plantilla.
 
-Probar: `python scripts/demo_bano.py` (paso 3b).
+Probar: `python scripts/demo_bano.py` (paso 3b, hallazgo en DEPTO-302, piso 3 de la obra de la demo).
 
 **Días hábiles en la demo:** en modo desarrollo (`AGUILA_ENV=development`) todos los días cuentan como hábiles con el horario del lunes, para que un hallazgo registrado en fin de semana se programe igual que uno de día hábil. Se desactiva con `AGUILA_DEMO_DIAS_HABILES=false`. En un despliegue real rige la jornada del YAML (lunes a viernes 8–17, sábado 8–13) y el plan indica `calendario: JORNADA_OBRA`.
+
+## Contexto de obra: Gantt y presupuesto de la Hack 2026 CChC
+
+La obra de la demo es el **proyecto B del paquete de documentos de la organización** (Condominio Parque Los Boldos, 12 departamentos, 3 pisos; **ficticio**). `scripts/importar_obra_hackathon.py` lee los Excel originales (presupuesto y carta Gantt) y genera `config/obra_demo.yaml` con lo justo: partidas de terminaciones con precio unitario, actividades de terminaciones por piso (holgura, ruta crítica, avance real vs plan a la fecha de corte) e hitos de recepción. Los Excel no se suben al repo.
+
+Para un hallazgo en una unidad `DEPTO-<piso><nn>`, la propuesta y el plan traen `contexto_obra`:
+
+- actividad del Gantt que cubre ese recinto (p. ej. `4.3.5 Pisos, quincallería y aseo piso 3`: ruta crítica, holgura 0, 56% real vs 70% plan al 29-10-2027) y el hito siguiente (recepción interna 5-11-2027);
+- partida del presupuesto afectada y su precio unitario del contrato (4.4 porcelanato: 1,365 UF/m² ≈ $55.965/m²);
+- por opción: días que ocupa el recinto, si cabe en la holgura y el atraso potencial; y lo que vale esa superficie a precio de contrato.
+
+Si la opción recomendada no cabe en la holgura, el motivo lo advierte y nombra la opción que ocupa menos días. **No cambia la recomendación ni elige**: la persona decide entre plazo de obra y solución técnica. El impacto es una estimación de referencia (no reprograma el Gantt). Unidades fuera de la obra (p. ej. `DEPTO-402`) siguen funcionando sin contexto. Archivo: `aguila/domain/obra_contexto.py`; variable `AGUILA_OBRA_PATH`.
+
+El material de pitch de la misma obra (ficha, Gantt, presupuesto por capítulo y generador de documentos) está en el PR #32 (`docs/pitch/aguila/`); el generador acepta la propuesta y el plan de esta API, y los campos nuevos no lo rompen.
 
 ## Roadmap (visión completa)
 

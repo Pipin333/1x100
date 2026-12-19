@@ -33,7 +33,9 @@ DEMO_DIR = REPO_ROOT / "data" / "demo" / "bano"
 FOTO_ANTES = DEMO_DIR / "antes_marcada.jpg"
 FOTO_DESPUES = DEMO_DIR / "piso_bano_real.jpg"
 
-UNIT_ID = "DEPTO-402"
+# Piso 3 de la obra B de la Hack 2026 CChC (Condominio Parque Los Boldos, ficticio):
+# sus terminaciones van en ruta crítica, así el agente muestra el impacto en el Gantt.
+UNIT_ID = "DEPTO-302"
 ROOM_CODE = "BANO_PRINCIPAL"
 STEP_CODE = "CERAMICA_ADHERENCIA"
 NOTA_INSPECTOR = "Palmeta de piso frente a los cubículos suena hueca al golpe."
@@ -76,6 +78,7 @@ def _cliente(url: str | None) -> Iterator[Any]:
             protocols_path=REPO_ROOT / "config" / "inspection_protocols.yaml",
             contracts_path=REPO_ROOT / "config" / "subcontractor_contracts.yaml",
             seed_fixture_path=REPO_ROOT / "data" / "fixtures" / "seed_inspections.json",
+            obra_path=REPO_ROOT / "config" / "obra_demo.yaml",
             offline_mode=True,
             seed_on_startup=True,
         )
@@ -143,6 +146,11 @@ def run_demo(url: str | None = None, observation_id: str | None = None, verbose:
             ]
             say(f"   {marca} {o['titulo']} — ${o['resumen']['costo_total_clp']:,} · {plazo_ok}".replace(",", "."))
         say(f"   Recomendación: {propuesta['motivo_recomendacion']}")
+        obra = propuesta.get("contexto_obra")
+        if obra:
+            say(f"   Obra (ficticia, Hack CChC): {obra['impacto']}")
+            for imp in obra["impactos"]:
+                say(f"     - {imp['texto']}")
         eleccion = _ok(
             client.post(
                 f"/api/v1/observations/{obs_id}/remediation/plan",
@@ -211,6 +219,7 @@ def run_demo(url: str | None = None, observation_id: str | None = None, verbose:
         "tap": tap,
         "created": creado,
         "deadline": plazo.isoformat(),
+        "proposal": propuesta,
         "remediation": eleccion,
         "closure_evidence": evidencia_cierre,
         "closure": cierre,

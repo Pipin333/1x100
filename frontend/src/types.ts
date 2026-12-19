@@ -281,6 +281,40 @@ export interface RemediationProposal {
   plazo_contractual_vence: string | null;
   aviso: string;
   engine: "REMOTE_LLM" | "DETERMINISTIC_FALLBACK";
+  contexto_obra?: ContextoObra | null;
+}
+
+/** Cruce del hallazgo con el Gantt y el presupuesto de la obra (ficticia, Hack CChC). */
+export interface ContextoObra {
+  obra: string;
+  obra_ficticia: boolean;
+  fecha_corte: string;
+  spi_corte: number | null;
+  unidad: string;
+  piso: number;
+  actividad: {
+    edt: string;
+    nombre: string;
+    inicio: string;
+    fin: string;
+    holgura_dh: number;
+    ruta_critica: boolean;
+    avance_plan_pct: number;
+    avance_real_pct: number;
+  };
+  hito_siguiente: { edt: string; nombre: string; fecha: string } | null;
+  partida: { codigo: string; descripcion: string; unidad: string; pu_uf: number; pu_clp: number } | null;
+  impacto: string;
+  impactos: {
+    option_id: string;
+    dias_obra: number;
+    cabe_en_holgura: boolean;
+    atraso_potencial_dh: number;
+    superficie_m2: number | null;
+    valor_contrato_superficie_clp: number | null;
+    texto: string;
+  }[];
+  aviso: string;
 }
 
 export interface RemediationLine {
@@ -335,6 +369,7 @@ export interface RemediationPlan {
     holgura_horas: number | null;
     alerta: string | null;
   };
+  contexto_obra?: ContextoObra | null;
   aviso: string;
 }
 

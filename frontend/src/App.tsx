@@ -74,7 +74,7 @@ export default function App({
   } | null>(null);
 
   // Formulario nueva sesión (Inspector)
-  const [unitId, setUnitId] = useState("DEPTO-402");
+  const [unitId, setUnitId] = useState("DEPTO-302");
   const [inspectorId, setInspectorId] = useState(identity.actor_id ?? "Felipe Riquelme");
   const [selectedRooms, setSelectedRooms] = useState<string[]>(["BANO_PRINCIPAL"]);
 

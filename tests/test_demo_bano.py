@@ -19,3 +19,13 @@ def test_demo_bano_flujo_completo() -> None:
     assert res["created"]["observation"]["contract_code"] == "CT-2026-014"
     assert res["closure"]["observation"]["status"] == "VERIFIED_CLOSED"
     assert res["closure"]["unit_handover_status"] == "READY_FOR_HANDOVER"
+
+
+def test_demo_bano_usa_gantt_de_la_obra() -> None:
+    res = run_demo(observation_id="obs_demo_bano_obra", verbose=False)
+    obra = res["proposal"]["contexto_obra"]
+    assert obra["obra"] == "Condominio Parque Los Boldos"
+    assert obra["actividad"]["edt"] == "4.3.5"
+    assert obra["actividad"]["ruta_critica"] is True
+    assert "ruta crítica" in res["proposal"]["motivo_recomendacion"]
+    assert res["remediation"]["plan"]["contexto_obra"]["piso"] == 3
