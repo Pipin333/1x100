@@ -1,0 +1,235 @@
+"""Entrecruce normativo: sugerencias cumple / no cumple / requiere revisión por paso."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from aguila.domain.loaders import load_inspection_protocols
+from aguila.domain.normativa_catalog import AVISO_EXAMEN_NORMATIVO, NormativeCatalog
+from aguila.domain.normative_checks import (
+    evaluate_step,
+    load_normative_checks,
+    missing_rules,
+    parse_rule_inputs,
+)
+from tests.test_r3_guided_inspection import _make_app, _sharp_jpeg
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CATALOG = NormativeCatalog.from_migrations_dir(REPO_ROOT / "supabase" / "migrations")
+CONFIG = load_normative_checks(REPO_ROOT / "config" / "normative_checks.yaml").value
+
+
+def _by_rule(results: list[dict]) -> dict[str, dict]:
+    return {r["rule_id"]: r for r in results}
+
+
+def test_config_valid_and_every_rule_exists_in_catalog() -> None:
+    assert CONFIG is not None
+    assert missing_rules(CONFIG, CATALOG) == []
+
+
+def test_every_mapped_step_exists_in_protocols() -> None:
+    proto = load_inspection_protocols(REPO_ROOT / "config" / "inspection_protocols.yaml").value
+    steps = {s.step_code for room in proto.rooms.values() for s in room.steps}
+    assert set(CONFIG.steps) <= steps
+    # Cada control del protocolo (incluido Baño accesible) tiene reglas que contrastar.
+    assert steps <= set(CONFIG.steps)
+
+
+def test_measured_rule_cumple_no_cumple_and_missing() -> None:
+    ok = _by_rule(evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", parse_rule_inputs(
+        {"OGUC-H01": {"valores": {"altura_piso_cielo_m": 2.35}}}
+    )))
+    assert ok["OGUC-H01"]["outcome"] == "CUMPLE"
+    assert ok["OGUC-H01"]["is_suggestion"] is True
+
+    low = _by_rule(evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", parse_rule_inputs(
+        {"OGUC-H01": {"valores": {"altura_piso_cielo_m": 2.25}}}
+    )))
+    assert low["OGUC-H01"]["outcome"] == "NO_CUMPLE"
+    assert "mínimo 2,3 m" in low["OGUC-H01"]["motivo"]
+
+    # Límite exacto cumple (sin errores de coma flotante).
+    edge = _by_rule(evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", parse_rule_inputs(
+        {"OGUC-H01": {"valores": {"altura_piso_cielo_m": 2.3}}}
+    )))
+    assert edge["OGUC-H01"]["outcome"] == "CUMPLE"
+
+    empty = _by_rule(evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", {}))
+    assert empty["OGUC-H01"]["outcome"] == "REQUIERE_REVISION"
+    assert empty["OGUC-H01"]["motivo"].startswith("Falta medir")
+
+
+def test_non_measurement_methods_never_auto_cumple() -> None:
+    # CDT-PIN-01 es visual: medidas dentro del límite quedan en revisión, fuera del límite no cumple.
+    inside = _by_rule(evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", parse_rule_inputs(
+        {"CDT-PIN-01": {"valores": {"defecto_espesor_mm": 0.5, "defecto_largo_mm": 3}}}
+    )))
+    assert inside["CDT-PIN-01"]["outcome"] == "REQUIERE_REVISION"
+    outside = _by_rule(evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", parse_rule_inputs(
+        {"CDT-PIN-01": {"valores": {"defecto_largo_mm": 8}}}
+    )))
+    assert outside["CDT-PIN-01"]["outcome"] == "NO_CUMPLE"
+
+    # RIC-E03 es documental: 30 mA no basta para "cumple"; 100 mA sí sugiere no cumple.
+    rated = _by_rule(evaluate_step(CONFIG, CATALOG, "DIFERENCIAL_Y_ROTULACION", parse_rule_inputs(
+        {"RIC-E03": {"valores": {"sensibilidad_ma": 30}}}
+    )))
+    assert rated["RIC-E03"]["outcome"] == "REQUIERE_REVISION"
+    assert "documental" in rated["RIC-E03"]["motivo"].lower()
+    bad = _by_rule(evaluate_step(CONFIG, CATALOG, "DIFERENCIAL_Y_ROTULACION", parse_rule_inputs(
+        {"RIC-E03": {"valores": {"sensibilidad_ma": 100}}}
+    )))
+    assert bad["RIC-E03"]["outcome"] == "NO_CUMPLE"
+
+
+def test_target_without_tolerance_goes_to_review_not_fail() -> None:
+    res = _by_rule(evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", parse_rule_inputs(
+        {"OGUC-S15": {"valores": {"altura_mecanismo_m": 1.0}}}
+    )))
+    assert res["OGUC-S15"]["outcome"] == "REQUIERE_REVISION"
+    assert "sin tolerancia publicada" in res["OGUC-S15"]["motivo"]
+    exact = _by_rule(evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", parse_rule_inputs(
+        {"OGUC-S15": {"valores": {"altura_mecanismo_m": 0.95}}}
+    )))
+    assert exact["OGUC-S15"]["outcome"] == "CUMPLE"
+
+
+def test_not_applicable_and_invalid_inputs() -> None:
+    res = _by_rule(evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", parse_rule_inputs(
+        {"OGUC-S13": {"aplica": False, "valores": {"ancho_hoja_m": 0.5}}}
+    )))
+    assert res["OGUC-S13"]["outcome"] == "NO_APLICA"
+    with pytest.raises(ValueError):
+        parse_rule_inputs("{no es json")
+    with pytest.raises(ValueError):
+        parse_rule_inputs({"OGUC-H01": {"valores": {"altura_piso_cielo_m": -1}}})
+    with pytest.raises(ValueError):
+        evaluate_step(CONFIG, CATALOG, "SELLO_SILICONA_TINA", parse_rule_inputs({"OGUC-H01": {}}))
+    with pytest.raises(ValueError):
+        evaluate_step(CONFIG, CATALOG, "PUERTAS_VENTANAS_Y_PINTURA", parse_rule_inputs(
+            {"OGUC-H01": {"valores": {"otra_cosa": 1}}}
+        ))
+
+
+def test_api_end_to_end_exam_in_finding_report_inbox_and_human_review(tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    sharp = _sharp_jpeg()
+    with TestClient(app) as client:
+        proto = client.get("/api/v1/protocols").json()
+        assert proto["normative_exam"]["notice"] == AVISO_EXAMEN_NORMATIVO
+        assert [c["rule_id"] for c in proto["normative_checks"]["PENDIENTE_DESAGUE"]] == [
+            "RIDAA-R09",
+            "RIDAA-R10",
+        ]
+
+        s = client.post(
+            "/api/v1/sessions",
+            json={"session_id": "ses_norm", "unit_id": "DEPTO-501", "room_codes": ["DORMITORIO_ESTAR"]},
+        ).json()
+        ctrl = s["controls"][0]
+        url = f"/api/v1/sessions/ses_norm/controls/{ctrl['instance_id']}/evaluate"
+
+        bad = client.post(url, data={"op_id": "op_n0", "outcome": "OBSERVED", "normative_inputs": "{x"})
+        assert bad.status_code == 422
+
+        inputs = json.dumps({
+            "OGUC-H01": {"valores": {"altura_piso_cielo_m": 2.2}},
+            "OGUC-S13": {"aplica": False},
+        })
+        r = client.post(
+            url,
+            data={"op_id": "op_n1", "outcome": "OBSERVED", "inspector_text": "Cielo bajo.",
+                  "normative_inputs": inputs},
+            files={"photo": ("p.jpg", sharp, "image/jpeg")},
+        )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        checks = _by_rule(body["normative_checks"])
+        assert checks["OGUC-H01"]["outcome"] == "NO_CUMPLE"
+        assert checks["OGUC-S13"]["outcome"] == "NO_APLICA"
+        assert body["normative_exam"]["notice"] == AVISO_EXAMEN_NORMATIVO
+        assert _by_rule(body["observation"]["normative_checks"])["OGUC-H01"]["outcome"] == "NO_CUMPLE"
+        assert _by_rule(body["control"]["normative_checks"])["OGUC-H01"]["outcome"] == "NO_CUMPLE"
+
+        # Mismo op_id con otras medidas es conflicto de idempotencia.
+        other = json.dumps({"OGUC-H01": {"valores": {"altura_piso_cielo_m": 2.4}}})
+        conflict = client.post(
+            url,
+            data={"op_id": "op_n1", "outcome": "OBSERVED", "inspector_text": "Cielo bajo.",
+                  "normative_inputs": other},
+            files={"photo": ("p.jpg", sharp, "image/jpeg")},
+        )
+        assert conflict.status_code == 409
+
+        rep = client.post("/api/v1/sessions/ses_norm/reports", json={}).json()
+        assert rep["normative_notice"] == AVISO_EXAMEN_NORMATIVO
+        assert rep["normative_summary"]["NO_CUMPLE"] == 1
+        assert rep["normative_exam"][0]["step_code"] == "PUERTAS_VENTANAS_Y_PINTURA"
+        assert rep["findings"][0]["normative_checks"]
+
+        inbox = client.get("/api/v1/manager/inbox").json()
+        assert inbox["normative_pending_count"] == 1
+        obs_id = body["observation"]["observation_id"]
+
+        denied = client.post(
+            f"/api/v1/observations/{obs_id}/normative-review",
+            json={"decision": "CONFIRMA", "actor_id": "x", "actor_role": "INSPECTOR", "rationale": "x"},
+        )
+        assert denied.status_code == 403
+        ok = client.post(
+            f"/api/v1/observations/{obs_id}/normative-review",
+            json={"decision": "CONFIRMA", "actor_id": "Rodrigo", "actor_role": "SITE_MANAGER",
+                  "rationale": "Medí de nuevo: 2,21 m."},
+        )
+        assert ok.status_code == 200
+        assert ok.json()["observation"]["normative_review"]["decision"] == "CONFIRMA"
+        # La revisión normativa no cierra el hallazgo.
+        assert ok.json()["observation"]["review_status"] == "PENDING_REVIEW"
+        assert client.get("/api/v1/manager/inbox").json()["normative_pending_count"] == 0
+
+
+def test_not_applicable_control_clears_exam(tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    with TestClient(app) as client:
+        s = client.post(
+            "/api/v1/sessions",
+            json={"session_id": "ses_na", "unit_id": "DEPTO-502", "room_codes": ["TABLERO_ELECTRICO"]},
+        ).json()
+        ctrl = s["controls"][0]
+        r = client.post(
+            f"/api/v1/sessions/ses_na/controls/{ctrl['instance_id']}/evaluate",
+            data={"op_id": "op_na1", "outcome": "NOT_APPLICABLE", "reason": "Sin tablero en la unidad."},
+        )
+        assert r.status_code == 201
+        assert r.json()["normative_checks"] == []
+
+
+def test_bano_accesible_a21_bars_range_and_visual_part() -> None:
+    # Barras dentro de norma: queda en revisión por la superficie antideslizante (parte visual).
+    good = _by_rule(evaluate_step(CONFIG, CATALOG, "BANO_ACCESIBLE", parse_rule_inputs({
+        "OGUC-A21": {"valores": {"diametro_barra_cm": 4.0, "largo_barra_m": 0.7, "altura_barra_m": 0.75}},
+    })))
+    assert good["OGUC-A21"]["outcome"] == "REQUIERE_REVISION"
+    assert "antideslizante" in good["OGUC-A21"]["motivo"]
+    # Diámetro sin máximo (A21 rev. 2): 6 cm no se castiga; 3 cm sí.
+    thick = _by_rule(evaluate_step(CONFIG, CATALOG, "BANO_ACCESIBLE", parse_rule_inputs({
+        "OGUC-A21": {"valores": {"diametro_barra_cm": 6.0}},
+    })))
+    assert thick["OGUC-A21"]["outcome"] == "REQUIERE_REVISION"
+    thin = _by_rule(evaluate_step(CONFIG, CATALOG, "BANO_ACCESIBLE", parse_rule_inputs({
+        "OGUC-A21": {"valores": {"diametro_barra_cm": 3.0, "largo_barra_m": 0.7, "altura_barra_m": 0.75}},
+    })))
+    assert thin["OGUC-A21"]["outcome"] == "NO_CUMPLE"
+    assert "mínimo 3,5 cm" in thin["OGUC-A21"]["motivo"]
+
+    # A27 es un rango 0,40–0,80 m.
+    for value, expected in ((0.4, "CUMPLE"), (0.8, "CUMPLE"), (0.85, "NO_CUMPLE"), (0.3, "NO_CUMPLE")):
+        res = _by_rule(evaluate_step(CONFIG, CATALOG, "BANO_ACCESIBLE", parse_rule_inputs({
+            "OGUC-A27": {"valores": {"altura_accesorio_inodoro_m": value}},
+        })))
+        assert res["OGUC-A27"]["outcome"] == expected, value

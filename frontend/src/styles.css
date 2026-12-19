@@ -1823,3 +1823,70 @@ label:focus-within {
 .remedy-table th:last-child {
   text-align: right;
 }
+
+/* Entrecruce normativo (examen de referencia) */
+.norm-panel {
+  margin: 12px 0;
+  padding: 12px;
+  border: 2px solid var(--border-strong);
+  border-radius: 12px;
+}
+.norm-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+}
+.norm-notice {
+  margin: 4px 0 10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.norm-rule {
+  padding: 10px 0;
+  border-top: 1px solid var(--border-strong);
+}
+.norm-requisito {
+  margin: 6px 0;
+  font-size: 1rem;
+}
+.norm-measure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+.norm-measure input {
+  min-height: 48px;
+  font-size: 1.1rem;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 2px solid var(--border-strong);
+}
+.norm-na {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+.norm-na input {
+  width: 24px;
+  height: 24px;
+}
+.norm-motivo {
+  margin: 4px 0 0;
+  font-size: 0.95rem;
+}
+.norm-results ul {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+}
+.norm-results li {
+  padding: 6px 0;
+}
+.norm-review {
+  margin: 10px 0;
+}

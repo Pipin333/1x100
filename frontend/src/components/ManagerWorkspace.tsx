@@ -23,6 +23,7 @@ import {
   isAudioUrl,
   isImageUrl,
 } from "../lib/labels";
+import { NormativeResults } from "./NormativeCheckPanel";
 import type {
   Observation,
   ProtocolsPayload,
@@ -58,6 +59,11 @@ interface ManagerWorkspaceProps {
     decision: "APPROVE_CLOSE" | "REOPEN",
     rationale: string
   ) => Promise<boolean>;
+  onNormativeReview: (
+    obsId: string,
+    decision: "CONFIRMA" | "DESCARTA",
+    rationale: string
+  ) => Promise<boolean>;
 }
 
 /**
@@ -77,6 +83,7 @@ export function ManagerWorkspace({
   onRefreshScorecards,
   onAttachClosurePhoto,
   onHumanReview,
+  onNormativeReview,
 }: ManagerWorkspaceProps) {
   const [subTab, setSubTab] = useState<ManagerSubTab>("hallazgos");
   const [pendingDecision, setPendingDecision] = useState<PendingDecision | null>(
@@ -225,6 +232,59 @@ export function ManagerWorkspace({
                     <div className="muted-text">
                       <strong>Análisis acústico (referencial):</strong>{" "}
                       {formatAcousticResult(obs.acoustic_classification)}
+                    </div>
+                  )}
+
+                  {!!obs.normative_checks?.length && (
+                    <div className="norm-review">
+                      <NormativeResults
+                        checks={obs.normative_checks}
+                        notice={protocols?.normative_exam?.notice ?? null}
+                        title="Examen normativo de referencia (sugerencia)"
+                      />
+                      {obs.normative_review ? (
+                        <p className="muted-text">
+                          <strong>
+                            {obs.normative_review.decision === "CONFIRMA"
+                              ? "Sugerencia confirmada"
+                              : "Sugerencia descartada"}
+                          </strong>{" "}
+                          por {obs.normative_review.actor_id}: {obs.normative_review.rationale}
+                        </p>
+                      ) : (
+                        <div className="thumb-decisions">
+                          <button
+                            type="button"
+                            className="btn btn-compact"
+                            onClick={() =>
+                              onNormativeReview(
+                                obs.observation_id,
+                                "CONFIRMA",
+                                (reviewNote[obs.observation_id] ?? "").trim() ||
+                                  "Sugerencia normativa revisada y confirmada."
+                              )
+                            }
+                          >
+                            <CheckCircle2 size={16} />
+                            Confirmar sugerencia
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-compact"
+                            onClick={() =>
+                              onNormativeReview(
+                                obs.observation_id,
+                                "DESCARTA",
+                                (reviewNote[obs.observation_id] ?? "").trim() ||
+                                  "Sugerencia normativa descartada tras revisión."
+                              )
+                            }
+                          >
+                            <RotateCcw size={16} />
+                            Descartar sugerencia
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -423,6 +483,25 @@ export function ManagerWorkspace({
                     <div className="metric-lbl">Pendientes al emitir</div>
                   </div>
                 </div>
+
+                {!!rep.normative_exam?.length && (
+                  <details style={{ marginTop: 16 }}>
+                    <summary>
+                      Examen normativo de referencia ·{" "}
+                      {rep.normative_summary?.NO_CUMPLE ?? 0} no cumple ·{" "}
+                      {rep.normative_summary?.REQUIERE_REVISION ?? 0} requiere revisión ·{" "}
+                      {rep.normative_summary?.CUMPLE ?? 0} cumple
+                    </summary>
+                    {rep.normative_notice && <p className="norm-notice">{rep.normative_notice}</p>}
+                    {rep.normative_exam.map((item) => (
+                      <NormativeResults
+                        key={item.instance_id}
+                        checks={item.checks}
+                        title={`${item.room_label || formatRoomName(item.room_code, protocols)} · ${item.title}`}
+                      />
+                    ))}
+                  </details>
+                )}
 
                 {rep.plan && <details style={{marginTop:16,overflowWrap:"anywhere"}}>
                   <summary>Plano {rep.plan.filename} · Rev. {rep.plan.revision}</summary>
