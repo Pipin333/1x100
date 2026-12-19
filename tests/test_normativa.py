@@ -111,14 +111,23 @@ def test_ric11_con_fecha_de_vigencia():
     sql = "\n".join(m.read_text(encoding="utf-8") for m in MIGRACIONES_CORRECCIONES)
     assert "33.877" in sql and "DATE '2021-07-12'" in sql
     assert "WHERE id = 'RIC11-SEC-2026-12-19'" in sql
-    assert "WHERE id = 'RIC04-SEC-2026-12-19'" in sql
+    ric04 = next(stmt for stmt in sql.split("UPDATE normativa.fuentes")
+                 if "WHERE id = 'RIC04-SEC-2026-12-19'" in stmt)
+    assert "33.877 de 30-12-2020" in ric04
+    assert "resolución pendiente" not in ric04
     assert "RIC10-SEC" not in sql  # RIC N°10 sigue con la fecha de consulta
 
 
 def test_catalogo_usa_ultima_revision_de_oguc_a21():
     regla = NormativeCatalog.from_migrations_dir(MIGRACIONES).get("OGUC-A21")
     assert regla is not None and regla.revision == 2
-    assert "mínimo 3,5 cm, sin máximo" in regla.requisito
+    from aguila.backend.agent import _to_citation
+
+    cita = _to_citation(regla)
+    assert "pendiente de interpretación profesional" in cita.snippet
+    assert "diámetro entre 3,5 cm y de un largo mínimo de 0,60 m" in cita.snippet
+    assert "sin máximo" not in regla.requisito
+    assert "mínimo 3,5 cm" not in regla.requisito
     assert "incompleto" not in regla.requisito
 
 
@@ -204,6 +213,9 @@ def test_integracion_postgres():
     try:
         demo = consultar_reglas(conn, ["bano_accesible", "lavamanos", "inodoro"], "demo")
         assert {r["id"] for r in demo["reglas"]} >= {"OGUC-A13", "OGUC-A15", "OGUC-A17"}
+        barras = [r for r in demo["reglas"] if r["id"] == "OGUC-A21"]
+        assert [r["revision"] for r in barras] == [2]
+        assert "pendiente de interpretación profesional" in barras[0]["requisito"]
         operativa = consultar_reglas(conn, ["bano_accesible"], "operativa")
         assert operativa["reglas"] == []  # nada validado todavía
         demo_nuevas = consultar_reglas(conn, ["muro_cortafuego", "puerta_escape"], "demo")
