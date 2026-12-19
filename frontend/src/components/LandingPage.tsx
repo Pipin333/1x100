@@ -3,7 +3,6 @@ import {
   AudioWaveform,
   ChevronDown,
   ClipboardCheck,
-  Cpu,
   FileText,
   HardHat,
   ShieldCheck,
@@ -16,7 +15,7 @@ interface LandingPageProps {
 }
 
 /**
- * Portada ejecutiva de Águila 2.0 (Cordillera & Obra) con acceso directo a /app.
+ * Portada comercial de Águila (Cordillera & Obra) con acceso directo a /app.
  */
 export function LandingPage({ onStartDemo }: LandingPageProps) {
   return (
@@ -25,8 +24,8 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
         <div className="landing-container landing-nav-inner">
           <a href="#inicio" className="landing-brand">
             <img src="/icon-aguila.svg" alt="" width={34} height={34} />
-            <span>Águila 2.0</span>
-            <span className="landing-brand-tag">Equipo 1X100 · Hack CChC</span>
+            <span>Águila</span>
+            <span className="landing-brand-tag">Inspección de obra</span>
           </a>
           <button
             type="button"
@@ -45,18 +44,19 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
             <div>
               <div className="landing-eyebrow">
                 <ShieldCheck size={15} aria-hidden="true" />
-                Track 2 · Agentes para la Obra
+                Control de calidad en terreno
               </div>
               <h1 className="landing-title">
-                Inspección de terminaciones con{" "}
+                Inspección de obra con{" "}
                 <span className="landing-title-accent">visión de altura</span>,
                 incluso sin señal
               </h1>
               <p className="landing-lead">
-                Copiloto guiado para inspectores en obra: convierte planos PDF en
-                recorridos trazables, evalúa golpes acústicos y fotos en el
-                celular, cruza criterios CDT y normativa (OGUC, RIC, RIDAA), y
-                mantiene la decisión final siempre en manos del Encargado de Obra.
+                Copiloto de inspección integral en terreno que convierte tus
+                planos PDF en recorridos guiados, respalda cada observación con
+                evidencia objetiva y deja la decisión final en manos del
+                Encargado de Obra. Primera versión enfocada en obra fina y
+                terminaciones.
               </p>
               <div className="landing-actions">
                 <button
@@ -77,7 +77,7 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
             <aside className="hero-flow-card" aria-label="Recorrido Águila en tres pasos">
               <div className="hero-flow-head">
                 <span>Flujo de inspección trazable</span>
-                <span className="badge ok">Offline-first</span>
+                <span className="badge ok">Funciona sin señal</span>
               </div>
               <ol className="hero-flow-list">
                 <li className="hero-flow-item">
@@ -85,10 +85,10 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
                     <FileText size={20} />
                   </span>
                   <div>
-                    <strong>1. Plano PDF → alcance congelado</strong>
+                    <strong>1. Plano PDF → alcance claro</strong>
                     <span>
-                      Lee rótulos localmente en el dispositivo y congela controles
-                      aplicables (A = C + O + P).
+                      Identifica los recintos desde tu plano y define la pauta
+                      completa de controles antes de entrar a terreno.
                     </span>
                   </div>
                 </li>
@@ -99,8 +99,8 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
                   <div>
                     <strong>2. Terreno con una mano y sin red</strong>
                     <span>
-                      Voz Push-to-Talk, prueba acústica de 3 s y foto validada
-                      (&lt;150 KB) guardadas en IndexedDB.
+                      Voz guiada, prueba rápida de golpes y fotos nítidas y
+                      livianas guardadas en el mismo equipo.
                     </span>
                   </div>
                 </li>
@@ -111,8 +111,8 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
                   <div>
                     <strong>3. Bandeja del Encargado</strong>
                     <span>
-                      Comparador Antes vs. Después, citas normativas y cierre
-                      humano verificado (cero auto-cierre IA).
+                      Comparación Antes vs. Después, referencia normativa y
+                      cierre validado por una persona.
                     </span>
                   </div>
                 </li>
@@ -124,43 +124,45 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
         <section id="como-funciona" className="landing-section surface-white">
           <div className="landing-container">
             <div className="landing-section-head">
-              <span className="landing-kicker">El problema en Chile</span>
+              <span className="landing-kicker">El problema en obra</span>
               <h2 className="landing-h2">
-                Las fallas de terminaciones se detectan tarde, cuando reparar
-                cuesta más
+                Las fallas que no se detectan a tiempo cuestan caro en plazo,
+                retrabajos y postventa
               </h2>
               <p className="landing-section-desc">
-                Entre subterráneos sin señal, alta rotación y 50–70% de
-                subcontratación en terminaciones, depender de planillas y fotos
-                sueltas por WhatsApp deja sin respaldo a la obra frente al Art. 18
-                LGUC.
+                Entre subterráneos sin cobertura, ~50% de rotación laboral anual
+                (INE) y hasta 70% de subcontratación en obra fina, depender de
+                planillas y fotos sueltas deja a la obra sin respaldo frente a
+                garantías legales del Art. 18 LGUC.
               </p>
             </div>
 
             <div className="landing-grid-3">
               <article className="stat-card">
                 <div className="stat-value">22%</div>
-                <div className="stat-label">Retrabajo en terminaciones</div>
+                <div className="stat-label">
+                  Partidas con retrabajo en obra fina
+                </div>
                 <div className="stat-source">
-                  Costo evitable con control temprano · Fuente: Matrix / CChC
+                  Costo evitable con control temprano · Matrix Consulting / CChC
                 </div>
               </article>
               <article className="stat-card">
                 <div className="stat-value">90%</div>
                 <div className="stat-label">
-                  Obras con fallas críticas en postventa
+                  Proyectos con fallas críticas en postventa
                 </div>
                 <div className="stat-source">
-                  Durante los primeros 3 años · Fuente: PlanOK · Art. 18 LGUC
+                  Primeros 3 años post-entrega · PlanOK · Art. 18 LGUC
                 </div>
               </article>
               <article className="stat-card">
-                <div className="stat-value">0</div>
+                <div className="stat-value">5%–12%</div>
                 <div className="stat-label">
-                  Tolerancia en cerámicas sopladas
+                  Costo estimado de no-calidad y retrabajos
                 </div>
                 <div className="stat-source">
-                  Manual de Tolerancias CDT / CChC (3ª ed., 2018)
+                  Sobre la producción total · Serpell y Alarcón, UC
                 </div>
               </article>
             </div>
@@ -176,8 +178,8 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
               </h2>
               <p className="landing-section-desc">
                 Diseñado para luz de sol directa, guantes y señal intermitente.
-                Cada control y fotografía conserva huella SHA-256 sin pisar el
-                registro anterior.
+                Cada control y fotografía queda como evidencia inmutable con
+                fecha y respaldo, sin sobrescribir el registro original.
               </p>
             </div>
 
@@ -188,9 +190,9 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
                 </div>
                 <h3>Inspector en terreno</h3>
                 <p>
-                  Recorre cada recinto paso a paso con botones grandes en la zona
-                  del pulgar, guía por voz, notas rápidas sin teclado y cola local
-                  con idempotencia ante cortes de red.
+                  Recorre cada recinto paso a paso con botones grandes al alcance
+                  del pulgar, guía por voz, notas rápidas sin teclado y respaldo
+                  automático sin duplicar registros ante cortes de red.
                 </p>
               </article>
               <article className="feature-card">
@@ -208,11 +210,11 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
                 <div className="feature-icon" aria-hidden="true">
                   <ShieldCheck size={22} />
                 </div>
-                <h3>Trazabilidad normativa</h3>
+                <h3>Respaldo normativo</h3>
                 <p>
-                  Catálogo de solo lectura en borrador para OGUC, RIC y RIDAA
-                  junto al Manual CDT. Ninguna foto ni sugerencia de IA cierra un
-                  hallazgo por sí sola.
+                  Conecta cada observación con criterios chilenos de referencia
+                  (CDT, OGUC, RIC y RIDAA). La asistencia apoya la revisión, pero
+                  ningún hallazgo se cierra por sí solo.
                 </p>
               </article>
             </div>
@@ -222,13 +224,15 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
         <section className="landing-section surface-white">
           <div className="landing-container">
             <div className="landing-section-head">
-              <span className="landing-kicker">Arquitectura realista</span>
+              <span className="landing-kicker">Hecho para la realidad de faena</span>
               <h2 className="landing-h2">
-                Pensado para los celulares que realmente se usan en obra
+                Sin renovar celulares, sin depender de internet y con privacidad
+                total
               </h2>
               <p className="landing-section-desc">
-                En vez de exigir teléfonos tope de gama para correr IA pesada,
-                dividimos la carga en dos niveles.
+                Un sistema preparado para adaptarse al día a día de tu obra,
+                desde los equipos de terreno hasta el resguardo de tus
+                documentos.
               </p>
             </div>
 
@@ -236,23 +240,41 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
               <article className="arch-card">
                 <h3>
                   <WifiOff size={20} aria-hidden="true" />
-                  Terreno · Galaxy A1x–A3x (4–6 GB RAM)
+                  Funciona en los celulares que tu obra ya usa
                 </h3>
                 <ul>
-                  <li>PWA liviana 100% offline con precarga de planos y pasos.</li>
-                  <li>Análisis acústico de 3 s y chequeo de nitidez/brillo local.</li>
-                  <li>Sin riesgo de sobrecalentamiento ni cierre por memoria.</li>
+                  <li>
+                    Opera fluido en teléfonos estándar de terreno, sin exigir
+                    equipos de gama alta.
+                  </li>
+                  <li>
+                    Recorre subterráneos y pisos sin señal con planos, voz guiada
+                    y fotos validadas.
+                  </li>
+                  <li>
+                    Respalda y sincroniza automáticamente al volver la cobertura,
+                    sin perder registros.
+                  </li>
                 </ul>
               </article>
               <article className="arch-card edge">
                 <h3>
-                  <Cpu size={20} aria-hidden="true" />
-                  Instalación de Faena · Nodo local GPU
+                  <ShieldCheck size={20} aria-hidden="true" />
+                  Control y resguardo para tu constructora
                 </h3>
                 <ul>
-                  <li>Atiende a todos los inspectores desde un solo equipo económico.</li>
-                  <li>Cero costo variable por token en APIs externas.</li>
-                  <li>Privacidad total de planos, contratos y EETT de la obra.</li>
+                  <li>
+                    Tus planos, contratos y especificaciones permanecen bajo
+                    control de la obra.
+                  </li>
+                  <li>
+                    Operación escalable y predecible, sin cobros sorpresa por
+                    consulta en terreno.
+                  </li>
+                  <li>
+                    Cero cierres automáticos: la IA asiste, pero el Encargado de
+                    Obra valida y decide.
+                  </li>
                 </ul>
               </article>
             </div>
@@ -284,10 +306,9 @@ export function LandingPage({ onStartDemo }: LandingPageProps) {
       <footer className="landing-footer">
         <div className="landing-container landing-footer-inner">
           <span>
-            <strong>Águila 2.0</strong> · Visión de altura para la obra · Equipo
-            1X100
+            <strong>Águila</strong> · Visión de altura para la obra
           </span>
-          <span>Hack 2026 CChC · Track 2 (Agentes para la Obra)</span>
+          <span>Inspección integral con validación humana</span>
         </div>
       </footer>
     </div>
