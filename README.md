@@ -25,7 +25,7 @@ Para probar, abre `data/demo/planos/Plano_demo_Aguila_A101.pdf`, identifica la u
 
 ## Recorrido y entrega
 
-La PWA React/Vite conserva capturas y operaciones en IndexedDB. Precarga protocolos con señal y mantén la pestaña de trabajo para continuar sin red. El backend FastAPI usa SQLite WAL. Cada solicitud de informe lleva un `op_id` estable. Reintentar la misma operación devuelve la versión previa (200), cambiar sus parámetros genera un conflicto (409) y una entrega intencional nueva usa otra clave (201). Clientes anteriores sin clave se deduplican por contenido.
+La PWA React/Vite conserva capturas y operaciones en IndexedDB. Precarga protocolos con señal y mantén la pestaña de trabajo para continuar sin red. El backend FastAPI usa SQLite WAL por defecto y admite [PostgreSQL por obra](docs/POSTGRES.md). Cada solicitud de informe lleva un `op_id` estable. Reintentar la misma operación devuelve la versión previa (200), cambiar sus parámetros genera un conflicto (409) y una entrega intencional nueva usa otra clave (201). Clientes anteriores sin clave se deduplican por contenido.
 
 La bandeja se consulta por obra. `LOCAL_ONLY` significa persistido sin entrega externa. `PENDING_RECIPIENT` indica que falta asignación. Una simulación de Telegram no acredita envío. El informe queda disponible en la bandeja interna.
 
@@ -34,7 +34,7 @@ La bandeja se consulta por obra. `LOCAL_ONLY` significa persistido sin entrega e
 - **Demo local**. El script PowerShell usa `development` en 127.0.0.1 cuando la variable no existe. El selector de roles es una simulación para datos ficticios. No expongas esta modalidad a redes externas.
 - **Despliegue autenticado**. Exporta en el proceso `AGUILA_ENV=production`, `AGUILA_SITE_ID`, `SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY`. Sirve la aplicación y API en el mismo origen HTTPS. El script no carga archivos .env automáticamente. Sin configuración de identidad el acceso queda bloqueado.
 - Configura en Supabase Auth los campos de administrador `app_metadata.site_id` y `app_metadata.aguila_role` (INSPECTOR, SITE_MANAGER o QUALITY_LEAD). El inspector registra y entrega. Calidad o el encargado revisan y gestionan asignaciones. La API verifica el usuario contra Auth en cada solicitud. Cookie segura HttpOnly. Al expirar, vuelve a iniciar sesión con el mismo usuario y sincroniza. Utiliza dispositivos de confianza, los datos locales por usuario persisten al salir.
-- Cada despliegue autenticado atiende una obra y usa una base y evidencias separadas por obra, sin datos de demo. Configura YAML propios de esa obra. Los registros de desarrollo no se migran. Supabase se usa para identidad. Los datos siguen en SQLite. WebSocket queda limitado a desarrollo mientras no exista autorización por suscripción.
+- Cada despliegue autenticado atiende una obra y usa una base y evidencias separadas por obra, sin datos de demo. Configura YAML propios de esa obra. Los registros de desarrollo no se migran. Supabase se usa para identidad. Los datos se guardan en el motor configurado. WebSocket queda limitado a desarrollo mientras no exista autorización por suscripción.
 
 ## Roadmap Fase 2 — Drones Multi-Etapa (DGAC DAN 151)
 
@@ -54,7 +54,7 @@ La bandeja se consulta por obra. `LOCAL_ONLY` significa persistido sin entrega e
 │   └── evidence/                      # Fotos antes/después comprimidas (<150 KB, gitignored)
 ├── aguila/
 │   ├── domain/                        # Modelos, cargadores YAML, FFT acústico, evidencia, VLM, scoring
-│   └── backend/                       # FastAPI, SQLite WAL, outbox con TTL y reportes
+│   └── backend/                       # FastAPI, SQLite o PostgreSQL, outbox con TTL y reportes
 ├── docs/
 │   ├── DOCUMENTO_CERO_AGUILA_V2.md    # Doc 0 + Ficha de Producto + textos Hack 2026
 │   ├── ARQUITECTURA_STACK.md          # Stack del MVP y decisiones abiertas
