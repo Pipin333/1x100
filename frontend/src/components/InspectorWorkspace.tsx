@@ -466,6 +466,36 @@ export function InspectorWorkspace({
                   if (tapCapture) providedSet.add("AUDIO_TAP");
                   if (photoCheck?.isAcceptable) providedSet.add("PHOTO");
                   if (physicalConfirmed) providedSet.add("PHYSICAL_CONFIRM");
+                  const allRequiredDone = activeCtrl.required_evidence.every((ev) =>
+                    providedSet.has(ev)
+                  );
+                  let proactive: {
+                    kind: "warn" | "info" | "ok";
+                    text: string;
+                    canPrepareFinding?: boolean;
+                  } | null = null;
+                  if (photoCheck && !photoCheck.isAcceptable) {
+                    proactive = {
+                      kind: "warn",
+                      text: `Detecté un problema en la foto: ${formatPhotoIssues(photoCheck.issues)}. Repítela antes de cerrar este paso.`,
+                    };
+                  } else if (tapCapture?.comparison === "DIFFERENT") {
+                    proactive = {
+                      kind: "warn",
+                      text: "El golpe sonó distinto a tu referencia verificada (posible cerámica soplada). Toma una foto bien iluminada del paño para respaldar el hallazgo.",
+                      canPrepareFinding: true,
+                    };
+                  } else if (tapCapture?.comparison === "NO_REFERENCE") {
+                    proactive = {
+                      kind: "info",
+                      text: "Audio guardado como respaldo orientativo. Si tienes una zona sana del mismo paño, graba primero la referencia para comparar.",
+                    };
+                  } else if (allRequiredDone) {
+                    proactive = {
+                      kind: "ok",
+                      text: "Evidencia completa para este paso. Ya puedes marcar Conforme o registrar un Hallazgo.",
+                    };
+                  }
 
                   return (
                     <section
@@ -709,6 +739,40 @@ export function InspectorWorkspace({
                           </span>
                           <span className="badge neutral">Push-to-Talk</span>
                         </div>
+                        {proactive && (
+                          <div
+                            className={`copilot-proactive ${proactive.kind}`}
+                            role="status"
+                            aria-live="polite"
+                          >
+                            <p style={{ margin: 0 }}>{proactive.text}</p>
+                            <div className="copilot-proactive-actions">
+                              <button
+                                type="button"
+                                className="btn btn-compact btn-ghost"
+                                onClick={() => onSpeakPrompt(proactive.text)}
+                              >
+                                <Volume2 size={14} aria-hidden="true" />
+                                Escuchar consejo
+                              </button>
+                              {proactive.canPrepareFinding && (
+                                <button
+                                  type="button"
+                                  className="btn btn-compact btn-warn"
+                                  onClick={() => {
+                                    const note =
+                                      "Sonido distinto a referencia verificada (posible oquedad)";
+                                    appendQuickChip(note);
+                                    setPendingVoiceOutcome("OBSERVED");
+                                  }}
+                                >
+                                  <AlertTriangle size={14} aria-hidden="true" />
+                                  Preparar hallazgo
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         <button
                           type="button"
                           className={`ptt-btn ${listening ? "listening" : ""}`}

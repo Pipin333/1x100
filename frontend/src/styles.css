@@ -389,6 +389,42 @@ label:focus-within {
   animation: pulseRec 1.1s ease-in-out infinite;
 }
 
+.copilot-proactive {
+  margin-bottom: var(--space-2);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.copilot-proactive.warn {
+  background: var(--status-warn-bg);
+  border-color: #eab308;
+  color: #422006;
+}
+
+.copilot-proactive.info {
+  background: var(--status-info-bg);
+  border-color: #93c5fd;
+  color: #1e3a8a;
+}
+
+.copilot-proactive.ok {
+  background: var(--status-ok-bg);
+  border-color: #86efac;
+  color: #14532d;
+}
+
+.copilot-proactive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
 .copilot-reply {
   margin: var(--space-2) 0 0;
   padding: 10px 12px;

@@ -73,8 +73,8 @@ export default function AccessGate({ onGoLanding }: { onGoLanding?: () => void }
             />
           </div>
           <div>
-            <h1 className="role-gate-title">Águila 2.0</h1>
-            <p className="role-gate-subtitle">Acceso seguro a obra · Equipo 1X100</p>
+            <h1 className="role-gate-title">Águila</h1>
+            <p className="role-gate-subtitle">Acceso seguro a obra</p>
           </div>
         </div>
         <section className="card">

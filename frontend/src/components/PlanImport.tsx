@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FileUp, Plus, Trash2, Play } from "lucide-react";
+import { FileUp, Plus, Sparkles, Trash2, Play } from "lucide-react";
 import type { PlanSource } from "../lib/readPlan";
 import type { DraftRoom, InspectionPlan } from "../lib/planRooms";
 import type { ProtocolsPayload } from "../types";
@@ -67,6 +67,24 @@ export function PlanImport({protocols, unit, start}: Props) {
     } finally { setProgress(""); }
   }
 
+  async function openDemoPlan() {
+    setError("");
+    setProgress("Cargando plano de ejemplo…");
+    try {
+      const res = await fetch("/demo/Plano_demo_Aguila_A101.pdf");
+      if (!res.ok) throw new Error("No se encontró el plano de ejemplo.");
+      const blob = await res.blob();
+      const file = new File([blob], "Plano_demo_Aguila_A101.pdf", {
+        type: "application/pdf",
+      });
+      await open(file);
+      setRevision("C");
+    } catch {
+      setProgress("");
+      setError("No se pudo cargar el plano de ejemplo. Verifica tu conexión o sube un PDF local.");
+    }
+  }
+
   const counts = rooms.map(r => protocols.rooms[r.room_code ?? ""]?.steps.length ?? 0);
   const duplicate = (room: DraftRoom) => rooms.filter(
     r => r.label.trim().toLowerCase() === room.label.trim().toLowerCase()
@@ -100,6 +118,10 @@ export function PlanImport({protocols, unit, start}: Props) {
           if (file) void open(file);
         }} />
     </label>
+    <button type="button" className="btn btn-block" disabled={!!progress || saving}
+      onClick={() => void openDemoPlan()}>
+      <Sparkles size={18} aria-hidden="true" /> Probar con plano de ejemplo (A101)
+    </button>
     <small>Una unidad por visita · Hasta 20 MB y 40 páginas. El PDF permanece en el dispositivo.</small>
     {progress && <p role="status">{progress}</p>}
     {error && <p role="alert" className="banner warn">{error}</p>}

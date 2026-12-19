@@ -42,9 +42,9 @@ export function RoleGate({
             />
           </div>
           <div>
-            <h1 className="role-gate-title">Águila 2.0</h1>
+            <h1 className="role-gate-title">Águila</h1>
             <p className="role-gate-subtitle">
-              Inspección de terminaciones en obra · Equipo 1X100
+              Inspección de obra en terreno
             </p>
           </div>
         </div>
@@ -105,7 +105,7 @@ export function RoleGate({
             {online ? "En línea" : "Sin señal (modo terreno)"}
           </span>
           <p className="role-gate-note">
-            Águila · Visión de altura para la obra · Equipo 1X100
+            Águila · Visión de altura para la obra
           </p>
           {onGoLanding && (
             <button type="button" className="back-landing-btn" onClick={onGoLanding}>
