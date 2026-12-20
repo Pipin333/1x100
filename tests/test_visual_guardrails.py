@@ -115,10 +115,20 @@ def test_rejected_photo_can_be_replaced_after_sync(tmp_path, monkeypatch):
     url = _control(client, "SELLO_SILICONA_TINA")
     r = client.post(url, data={"op_id":"op_guard_bad","outcome":"CONFORMANT","physical_confirmed":"true"},
                     files={"photo":("blur.jpg",_jpeg(flat=True),"image/jpeg")})
-    assert r.status_code == 201
+    assert r.status_code == 422
+    assert r.json()["aligned"] is False
     assert r.json()["control"]["control_state"] == "INCOMPLETE"
+    assert r.json()["control"]["requires_recapture"] is True
     assert r.json()["photo_quality"]["is_acceptable"] is False
     assert "PHOTO" not in r.json()["control"]["provided_evidence"]
+    r_offline = client.post(
+        url,
+        data={"op_id":"op_guard_bad_off","outcome":"CONFORMANT","physical_confirmed":"true","offline_sync":"true"},
+        files={"photo":("blur.jpg",_jpeg(flat=True),"image/jpeg")},
+    )
+    assert r_offline.status_code == 201
+    assert r_offline.json()["control"]["control_state"] == "INCOMPLETE"
+    assert r_offline.json()["control"]["requires_recapture"] is True
     assert _submit(client, url, "op_guard_retake", physical_confirmed="true").json()["control"]["control_state"] == "CONFORMANT"
 
 
@@ -370,10 +380,15 @@ def _audit_client(tmp_path, monkeypatch, verdicts, assessments=None, detail="Sil
 
 def test_relevance_rejects_wrong_object_without_storing_and_preserves_finding(tmp_path, monkeypatch):
     client, url, seen = _audit_client(tmp_path, monkeypatch, ["WRONG_OBJECT", "UNCERTAIN"], detail="Una junta")
-    result = _submit(client, url, "op_wrong_object", physical_confirmed="true").json()
+    res_wrong = _submit(client, url, "op_wrong_object", physical_confirmed="true")
+    assert res_wrong.status_code == 422
+    result = res_wrong.json()
+    assert result["aligned"] is False
+    assert result["verdict"] == "WRONG_OBJECT"
     assert result["control"]["control_state"] == "INCOMPLETE"
+    assert result["control"]["requires_recapture"] is True
     assert "PHOTO" not in result["control"]["provided_evidence"]
-    assert "otro elemento" in result["agent_message"]
+    assert "no corresponde" in result["rejection_reason"]
     result = _submit(client, url, "op_uncertain", outcome="OBSERVED", inspector_text="Sello roto").json()
     assert result["observation"]["evidence_pending"]
     assert "No se distingue" in result["agent_message"]
@@ -568,6 +583,7 @@ def test_bedroom_long_second_read_and_clear_failure(tmp_path, monkeypatch, detai
         assert "segunda lectura no se completó" in review["message"]
 
     flat = client.post(url, files={"photo": ("flat.jpg", _jpeg(flat=True), "image/jpeg")})
-    assert flat.status_code == 200
+    assert flat.status_code == 422
+    assert flat.json()["aligned"] is False
     assert flat.json()["verdict"] == "QUALITY"
-    assert "nitidez" in flat.json()["message"]
+    assert "nitidez" in flat.json()["rejection_reason"]
