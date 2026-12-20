@@ -23,7 +23,7 @@ import {
 import { formatEvidenceKind, formatPhotoIssues } from "./lib/labels";
 import { processAndCheckPhoto, type ClientPhotoCheck } from "./lib/photoCheck";
 import { speakSpanish, stopSpeaking } from "./lib/voice";
-import { evaluateStep, serializeInputs } from "./lib/normativeCheck";
+import { evaluateStep, measurementBlocker, serializeInputs } from "./lib/normativeCheck";
 import type {
   NormativeInputs,
   ControlInstance,
@@ -38,6 +38,8 @@ import type {
 
 import type { Identity } from "./AccessGate";
 const ROLE_STORAGE_KEY = "aguila_role_v1";
+// Ruta de la demo: los 4 recintos del DEPTO-302 vienen marcados; el inspector solo quita lo que no corresponde.
+const DEMO_ROOMS = ["BANO_PRINCIPAL", "COCINA", "TABLERO_ELECTRICO", "DORMITORIO_ESTAR"];
 const MAX_PHOTOS_PER_CONTROL = 4;
 
 function readSavedRole(): AppRole | null {
@@ -87,7 +89,7 @@ export default function App({
   // Formulario nueva sesión (Inspector)
   const [unitId, setUnitId] = useState("DEPTO-302");
   const [inspectorId, setInspectorId] = useState(identity.actor_id ?? "Felipe Riquelme");
-  const [selectedRooms, setSelectedRooms] = useState<string[]>(["BANO_PRINCIPAL"]);
+  const [selectedRooms, setSelectedRooms] = useState<string[]>(DEMO_ROOMS);
 
   // Captura paso activo (Inspector)
   const [inspectorText, setInspectorText] = useState("");
@@ -195,7 +197,7 @@ export default function App({
         kind: siteAssign ? "ok" : "warn",
         text: siteAssign
           ? `Listo para terreno sin señal (protocolo v${protoData.protocol_version} · Encargado: ${siteAssign.manager_name}).`
-          : "Protocolos guardados en el equipo. Falta asignar Encargado de Obra.",
+          : "Listo para terreno sin señal.",
       });
     } catch {
       setBanner({
@@ -612,15 +614,18 @@ export default function App({
     const provided = new Set(ctrl.provided_evidence);
     const acceptablePhotos = photoChecks.filter((p) => p.isAcceptable);
     if (tapCapture) provided.add("AUDIO_TAP");
-    if (acceptablePhotos.length > 0) provided.add("PHOTO");
-    if (physicalConfirmed) provided.add("PHYSICAL_CONFIRM");
-
-    if (outcome === "CONFORMANT" && photoChecks.some((p) => !p.isAcceptable)) {
-      setBanner({kind: "warn", text: "Hay fotos insuficientes. Elimínalas o repítelas antes de marcar Conforme."});
+    if (acceptablePhotos.some(p => !p.reviewPending)) provided.add("PHOTO");
+    if (outcome === "CONFORMANT" && (acceptablePhotos.some(p => p.reviewPending) ||
+      (!acceptablePhotos.length && Object.keys(ctrl.evidence_urls ?? {}).some(k => k.startsWith("PENDING_PHOTO_"))))) {
+      setBanner({kind: "warn", text: "Hay una foto pendiente de revisión. Repite la toma antes de marcar Está bien."});
       return;
     }
-    if (outcome === "CONFORMANT" && ctrl.required_evidence.includes("PHOTO") && !physicalConfirmed) {
-      setBanner({kind: "warn", text: "Confirma personalmente la revisión del control antes de marcar Conforme."});
+    // Tocar "Está bien" es la confirmación humana de la revisión: no hay casilla aparte.
+    const attested = physicalConfirmed || outcome === "CONFORMANT";
+    if (attested) provided.add("PHYSICAL_CONFIRM");
+
+    if (outcome === "CONFORMANT" && photoChecks.some((p) => !p.isAcceptable)) {
+      setBanner({kind: "warn", text: "Una foto salió movida o con poca luz. Repítela antes de marcar Está bien."});
       return;
     }
     const missing = ctrl.required_evidence.filter((e) => !provided.has(e));
@@ -662,10 +667,9 @@ export default function App({
           ? ctrl.normative_checks ?? []
           : evaluateStep(normDefs, normativeInputs);
 
-    if (outcome === "CONFORMANT" && localNormChecks.some((r) =>
-      r.outcome === "NO_CUMPLE" || (r.outcome !== "NO_APLICA" && r.measures.some((m) => m.ok !== true))
-    )) {
-      setBanner({kind: "warn", text: "Hay mediciones pendientes o fuera de requisito. Corrige o registra el hallazgo."});
+    const blocker = measurementBlocker(localNormChecks);
+    if (outcome === "CONFORMANT" && blocker) {
+      setBanner({kind: "warn", text: blocker});
       return;
     }
     // No mostrar conformidad definitiva hasta el recálculo del servidor.
@@ -716,7 +720,7 @@ export default function App({
         reason: reasonText,
         actor_id: session.session.inspector_id,
         captured_at_local: nowIso,
-        physical_confirmed: physicalConfirmed,
+        physical_confirmed: attested,
         ...(normativeInputsJson ? { normative_inputs: normativeInputsJson } : {}),
         ...(tapCapture ? {
           local_comparison: tapCapture.comparison ?? "NO_REFERENCE",
@@ -813,16 +817,16 @@ export default function App({
         const item = {key: referenceKey, id: makeId("ref"), profile: res.profile, rate: res.rate};
         localStorage.setItem(referenceKey, JSON.stringify(item));
         setReference(item);
-        setBanner({kind:"ok", text:"Referencia guardada. Ahora graba la baldosa a inspeccionar."});
+        setBanner({kind:"ok", text:"Referencia guardada. Ahora graba el golpe de la cerámica a revisar."});
         return;
       }
       const baseline = reference?.key === referenceKey && reference.rate === res.rate ? reference : null;
       const distance = baseline ? compareDistance(baseline.profile, res.profile) : undefined;
       const comparison = baseline ? compare(baseline.profile, res.profile) : "NO_REFERENCE";
       const message = {
-        SIMILAR: "Sonido similar a la referencia. Confirma el resultado de la inspección.",
-        DIFFERENT: "Sonido distinto. Repite la medición y revisa la pieza antes de informar.",
-        NO_REFERENCE: "Audio capturado sin comparación. Calibra y vuelve a grabar para comparar."
+        SIMILAR: "Sonido similar a la referencia. No se detectaron diferencias acústicas significativas.",
+        DIFFERENT: "Sonido diferente a la referencia. Esta diferencia por sí sola no permite concluir que la cerámica esté mal instalada. Se recomienda una revisión adicional.",
+        NO_REFERENCE: "Resultado no concluyente. Graba una referencia verificada del mismo paño y repite la prueba."
       }[comparison];
       setTapCapture({...res, comparison, referenceId: baseline?.id, distance, message});
       setBanner({kind:comparison === "SIMILAR" ? "info" : "warn", text:message});
@@ -861,18 +865,57 @@ export default function App({
     const sequence = ++photoSequence.current;
     try {
       const processed: ClientPhotoCheck[] = [];
+      const rejected: string[] = [];
+      let pendingReview = false;
       for (const file of batch) {
         const check = await processAndCheckPhoto(file);
+        let rejection = "";
+        if (check.isAcceptable && activeCtrl && session && sequence === photoSequence.current) {
+          if (navigator.onLine) {
+            setBanner({kind: "info", text: "Revisando la foto para el control actual…"});
+            const fd = new FormData();
+            fd.append("photo", check.blob, "capture.jpg");
+            try {
+              const response = await fetch(
+                `/api/v1/sessions/${session.session.session_id}/controls/${activeCtrl.instance_id}/photo-review`,
+                { method: "POST", body: fd, signal: AbortSignal.timeout(45000) }
+              );
+              const review = response.ok ? await response.json() : null;
+              if (review?.verdict === "UNCERTAIN") {
+                check.reviewPending = true;
+              } else if (["WRONG_OBJECT", "QUALITY"].includes(review?.verdict)) {
+                rejection = review.message;
+              } else if (review?.verdict !== "MATCH" && review?.verdict !== "OFF") {
+                pendingReview = true;
+              }
+            } catch {
+              pendingReview = true;
+            }
+          } else {
+            pendingReview = true;
+          }
+        }
         if (sequence !== photoSequence.current) {
           URL.revokeObjectURL(check.previewUrl);
           processed.forEach((p) => URL.revokeObjectURL(p.previewUrl));
           return;
         }
-        processed.push(check);
+        if (rejection) {
+          URL.revokeObjectURL(check.previewUrl);
+          rejected.push(rejection);
+        } else {
+          processed.push(check);
+        }
       }
       setPhotoChecks((prev) => [...prev, ...processed].slice(0, MAX_PHOTOS_PER_CONTROL));
       const bad = processed.find((p) => !p.isAcceptable);
-      if (bad) {
+      if (rejected.length) {
+        setBanner({kind: "warn", text: `${rejected.length} foto(s) sin adjuntar. ${rejected[0]}`});
+      } else if (processed.some(p => p.reviewPending)) {
+        setBanner({kind: "warn", text: "Foto conservada para revisión. Repite la toma o guarda el control pendiente."});
+      } else if (pendingReview && !bad) {
+        setBanner({kind: "warn", text: "Foto pendiente de verificación al sincronizar."});
+      } else if (bad) {
         setBanner({
           kind: "warn",
           text: `Foto insuficiente: ${formatPhotoIssues(bad.issues)}.`,

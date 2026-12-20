@@ -53,7 +53,7 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
             clipping_detected=True,
             guidance_message=(
                 "Audio saturado (clipping detectado). Aleja el teléfono unos 20-30 cm "
-                "y vuelve a grabar el golpe durante 3 segundos."
+                "y vuelve a grabar el golpe durante 5 segundos."
             ),
         )
 
@@ -69,7 +69,7 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
             clipping_detected=False,
             guidance_message=(
                 "Señal insuficiente o silencio detectado. Golpea la cerámica con firmeza "
-                "a 10-20 cm del micrófono y vuelve a grabar 3 segundos."
+                "a 10-20 cm del micrófono y vuelve a grabar 5 segundos."
             ),
         )
 
@@ -113,7 +113,7 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
             confidence=confidence,
             clipping_detected=False,
             guidance_message=(
-                "Indicio acústico compatible con cerámica hueca (sujeto a tu confirmación). "
+                "Predominan las frecuencias bajas. Esto por sí solo no confirma una falla de instalación. "
                 "Toma una foto del paño para completar el control."
             ),
         )
@@ -130,7 +130,7 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
             confidence=confidence,
             clipping_detected=False,
             guidance_message=(
-                "Indicio acústico compatible con buen asentamiento. "
+                "Predominan las frecuencias altas. El sonido por sí solo no confirma la calidad de la instalación. "
                 "Adjunta foto de respaldo y confirma el estado del control."
             ),
         )
@@ -145,7 +145,7 @@ def analyze_ceramic_tap_wav(wav_bytes: bytes) -> AcousticTapResult:
         confidence=0.4,
         clipping_detected=False,
         guidance_message=(
-            "Resultado acústico ambiguo o con ruido de obra. Repite el golpe "
+            "Resultado no concluyente. Repite el golpe "
             "evitando eco/conversaciones o confirma manualmente."
         ),
     )
