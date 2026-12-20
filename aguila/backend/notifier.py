@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 import httpx
 
+from aguila.backend.access import DEMO_SITE_ID
 from aguila.backend.report_renderer import RenderedReportBundle, format_clt_datetime
 from aguila.backend.storage import AguilaV2Storage, OutboxItem
 from aguila.domain.models import DeliveryStatus, ObservationRecord
@@ -185,6 +186,8 @@ class TelegramHttpChannel:
     def send_observation(self, obs: ObservationRecord) -> NotificationResult:
         """Envía alerta puntual de hallazgo al chat configurado si está habilitado."""
         t0 = time.monotonic()
+        if obs.site_id == DEMO_SITE_ID:
+            return NotificationResult(outcome="OFFLINE_LOCAL", error="Modo demo: envío externo deshabilitado.")
         if not self.is_enabled():
             return NotificationResult(
                 outcome="OFFLINE_LOCAL",

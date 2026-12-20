@@ -500,6 +500,93 @@ def test_offline_sync_wrong_photo_requires_recapture_and_blocks_hitl_until_repla
         assert ok_hitl.json()["observation"]["review_status"] == "CLOSED_BY_HUMAN"
 
 
+def test_hitl_rejects_pending_evidence_even_with_valid_posterior_photo(tmp_path: Path, monkeypatch):
+    def no_remote_call(request):
+        raise AssertionError("No se debe invocar un modelo en esta prueba manual")
+
+    with _client_with_mock_vlm(tmp_path, monkeypatch, no_remote_call, vlm_dry_run="true") as client:
+        snap = _create_bano_session(client, "ses_pending_only")
+        control = next(c for c in snap["controls"] if c["step_code"] == "CERAMICA_ADHERENCIA")
+        url = f"/api/v1/sessions/{snap['session']['session_id']}/controls/{control['instance_id']}/evaluate"
+        before = client.post(url, data={"op_id": "pending_only", "outcome": "OBSERVED", "inspector_text": "Palmeta suelta."},
+                             files={"photo": ("before.jpg", _sharp_jpeg(), "image/jpeg")})
+        assert before.status_code == 201
+        obs = before.json()["observation"]
+        assert obs["evidence_pending"] is True
+        assert obs["requires_recapture"] is False
+        close = client.post(f"/api/v1/observations/{obs['observation_id']}/close",
+                            files={"photo": ("after.jpg", _sharp_jpeg((350, 250)), "image/jpeg")})
+        assert close.status_code == 200
+        assert close.json()["observation"]["evidence_after_url"]
+        result = client.post(f"/api/v1/observations/{obs['observation_id']}/review", json={
+            "decision": "APPROVE_CLOSE", "actor_id": "encargado", "actor_role": "SITE_MANAGER", "rationale": "Revisado"})
+        assert result.status_code == 409
+        assert result.json()["detail"] == "Existe evidencia obligatoria pendiente."
+
+
+def test_recapture_needs_fresh_valid_photo_and_all_required_evidence(tmp_path: Path, monkeypatch):
+    def handle(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        title = payload["format"]["title"]
+        if title == "PhotoRelevance":
+            value = {"verdict": "MATCH"}
+        elif title == "DetailReview":
+            desc = "Taza de café" if not getattr(handle, "first_read", False) else "Baldosas cerámicas en piso y muro"
+            handle.first_read = True
+            value = {"visible": desc}
+        else:
+            value = {"status": "POSSIBLE_FINDING", "summary": "Palmeta suelta.", "rule_ids": []}
+        return httpx.Response(200, json={"message": {"content": json.dumps(value)}})
+
+    with _client_with_mock_vlm(tmp_path, monkeypatch, handle) as client:
+        snap = _create_bano_session(client, "ses_recapture_required")
+        control = next(c for c in snap["controls"] if c["step_code"] == "CERAMICA_ADHERENCIA")
+        url = f"/api/v1/sessions/{snap['session']['session_id']}/controls/{control['instance_id']}/evaluate"
+        first = client.post(url, data={"op_id": "recap_wrong", "outcome": "OBSERVED", "offline_sync": "true",
+                                       "inspector_text": "Palmeta suelta."},
+                            files={"photo": ("wrong.jpg", _sharp_jpeg(), "image/jpeg")})
+        assert first.status_code == 201, first.text
+        obs_id = first.json()["observation"]["observation_id"]
+        storage = client.app.state.storage
+        assert storage.get_observation(obs_id).requires_recapture
+
+        partial = client.post(url, data={"op_id": "recap_photo", "outcome": "INCOMPLETE"},
+                              files={"photo": ("new.jpg", _sharp_jpeg((350, 250)), "image/jpeg")})
+        assert partial.status_code == 201, partial.text
+        current = partial.json()["control"]
+        assert "AUDIO_TAP" in partial.json()["missing_evidence"]
+        assert current["requires_recapture"] is True
+        assert current["visual_validation_status"] != "aligned"
+        storage.resolve_observation_recapture(snap["session"]["session_id"], control["instance_id"],
+                                              current["evidence_urls"]["PHOTO"], attempt_id=current["latest_attempt_id"])
+        assert storage.get_observation(obs_id).evidence_pending
+
+        close = client.post(f"/api/v1/observations/{obs_id}/close", data={"closure_note": "Reparación"},
+                            files={"photo": ("after.jpg", _sharp_jpeg((360, 240)), "image/jpeg")})
+        assert close.status_code == 200, close.text
+        decision = {"decision": "APPROVE_CLOSE", "actor_id": "encargado", "actor_role": "SITE_MANAGER", "rationale": "Revisado"}
+        blocked = client.post(f"/api/v1/observations/{obs_id}/review", json=decision)
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"] == "Existe evidencia obligatoria pendiente."
+
+        audio = client.post(url, data={"op_id": "recap_audio", "outcome": "INCOMPLETE"},
+                            files={"audio": ("tap.wav", _wav_pcm16(), "audio/wav")})
+        assert audio.status_code == 201, audio.text
+        current = audio.json()["control"]
+        assert audio.json()["missing_evidence"] == []
+        assert current["requires_recapture"] is True
+        storage.resolve_observation_recapture(snap["session"]["session_id"], control["instance_id"],
+                                              current["evidence_urls"]["PHOTO"], attempt_id=current["latest_attempt_id"])
+        assert storage.get_observation(obs_id).evidence_pending
+
+        complete = client.post(url, data={"op_id": "recap_complete", "outcome": "INCOMPLETE"},
+                               files={"photo": ("fresh.jpg", _sharp_jpeg((380, 260)), "image/jpeg")})
+        assert complete.status_code == 201, complete.text
+        assert complete.json()["control"]["requires_recapture"] is False
+        assert not storage.get_observation(obs_id).evidence_pending
+        assert client.post(f"/api/v1/observations/{obs_id}/review", json=decision).status_code == 200
+
+
 def test_closure_endpoint_blocks_blurry_and_wrong_photos_and_enforces_hitl_guards(tmp_path: Path, monkeypatch):
     def handle(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)

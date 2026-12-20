@@ -179,7 +179,7 @@ def test_report_rejects_fabricated_ids(tmp_path, monkeypatch):
 
 def test_foundry_async_telegram_and_card_failure(tmp_path, monkeypatch):
     from aguila.backend.notifier import TelegramHttpChannel
-    from aguila.backend.report_renderer import RenderedReportCard
+    from aguila.backend.report_renderer import RenderedReportBundle
 
     fake = FakeFoundry()
     monkeypatch.setattr(FoundryClient, "from_env", classmethod(lambda cls: fake))
@@ -221,8 +221,9 @@ def test_foundry_async_telegram_and_card_failure(tmp_path, monkeypatch):
         bot_token="TEST_TOKEN", chat_id="123", dry_run=False, offline_mode=False,
         http_transport=httpx.MockTransport(failed_card),
     )
-    result = failing.send_report(RenderedReportCard(
+    result = failing.send_report(RenderedReportBundle(
         report_id=report_id, card_png=b"png", short_caption_html="Test",
+        summary_html="Test", html_filename="test.html", html_bytes=b"html", photo_attachments=[],
     ))
     assert result.outcome == "FAILED"
     assert result.sent_parts == ()

@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -33,7 +33,7 @@ from aguila.backend.security import SecurityMiddleware, read_upload, read_photo,
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from aguila.backend.access import install_access
+from aguila.backend.access import DEMO_SITE_ID, DemoIsolationMiddleware, IdentityResolver, install_access
 
 from aguila.backend.agent import ConversationalAgentService
 from aguila.backend.foundry import FoundryClient
@@ -245,9 +245,21 @@ def create_app(
     settings: AppSettings | None = None,
     notification_channel: NotificationChannel | None = None,
     analyzer: VlmAnalyzer | None = None,
+    *,
+    _parent_identify: IdentityResolver | None = None,
 ) -> FastAPI:
     """Construye la aplicación FastAPI modular de Águila 2.0 (Rev. 3)."""
     cfg = settings or AppSettings.from_env()
+    demo_site = cfg.site_id == DEMO_SITE_ID
+    if demo_site:
+        defaults = AppSettings()
+        cfg = replace(
+            cfg, db_engine="sqlite", database_url="", telegram_dry_run=True,
+            telegram_bot_token="", telegram_chat_id="", seed_on_startup=False,
+            protocols_path=defaults.protocols_path, contracts_path=defaults.contracts_path,
+            normative_checks_path=defaults.normative_checks_path, playbooks_path=defaults.playbooks_path,
+            obra_path=defaults.obra_path,
+        )
 
     def remediation_now() -> datetime:
         if cfg.development and cfg.demo_at is not None:
@@ -265,11 +277,16 @@ def create_app(
     if not SAFE_ID_RE.fullmatch(cfg.site_id):
         raise ValueError("AGUILA_SITE_ID inválido")
     db_path, evidence_dir = cfg.db_path, cfg.evidence_dir
-    if not cfg.development:
+    if not cfg.development or demo_site:
         scope = hashlib.sha256(cfg.site_id.encode()).hexdigest()
         db_path = db_path.parent / "sites" / scope / db_path.name
         evidence_dir = evidence_dir / scope
-        if protocols:
+        if protocols and demo_site:
+            assignment = protocols.site_assignments.get(DEFAULT_SITE_ID)
+            protocols = protocols.model_copy(update={"site_assignments": {
+                DEMO_SITE_ID: assignment.model_copy(update={"site_id": DEMO_SITE_ID})
+            } if assignment else {}})
+        elif protocols:
             protocols = protocols.model_copy(update={"site_assignments": {
                 k: a for k, a in protocols.site_assignments.items() if a.site_id == cfg.site_id
             }})
@@ -287,8 +304,11 @@ def create_app(
     if cfg.development and cfg.seed_on_startup:
         storage.seed_from_fixture(cfg.seed_fixture_path)
 
-    if notification_channel is not None:
-        channel: NotificationChannel = notification_channel
+    channel: NotificationChannel
+    if demo_site:
+        channel = SimulatedTelegramChannel(mode="ok")
+    elif notification_channel is not None:
+        channel = notification_channel
     elif (
         not cfg.offline_mode
         and not cfg.telegram_dry_run
@@ -356,7 +376,8 @@ def create_app(
         redoc_url="/redoc" if cfg.development else None,
         openapi_url="/openapi.json" if cfg.development else None,
     )
-    install_access(app, cfg.development, cfg.site_id, cfg.demo_login)
+    identify = install_access(app, cfg.development, cfg.site_id, cfg.demo_login,
+                              parent_identify=_parent_identify)
 
     def trusted_role(request: Request, x_actor_role: str | None = Header(default=None)):
         return x_actor_role if cfg.development else request.state.account["role"]
@@ -368,6 +389,13 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    if cfg.demo_login and not cfg.development and not demo_site:
+        demo_app = create_app(
+            replace(cfg, site_id=DEMO_SITE_ID, demo_login=False), analyzer=analyzer,
+            _parent_identify=identify,
+        )
+        app.state.demo_app = demo_app
+        app.add_middleware(DemoIsolationMiddleware, demo_app=demo_app, identify=identify)
     app.add_middleware(SecurityMiddleware)
 
     if not cfg.development:
@@ -384,6 +412,8 @@ def create_app(
         return payload
 
     def _is_demo_request(req: Request | None) -> bool:
+        if demo_site:
+            return True
         if req is None or cfg.development:
             return False
         return bool(getattr(req.state, "account", {}).get("demo"))
@@ -492,7 +522,7 @@ def create_app(
         force_send: bool = False,
         demo_mode: bool = False,
     ) -> tuple[InspectionReportVersion, NotificationResult | None]:
-        if demo_mode:
+        if demo_mode or report.site_id == DEMO_SITE_ID:
             if report.delivery_status != "LOCAL_ONLY" or report.telegram_destination is not None:
                 updated = storage.update_report_delivery(report.report_id, "LOCAL_ONLY", None)
                 if updated is not None:
@@ -679,6 +709,8 @@ def create_app(
     @app.post("/api/v1/sessions")
     async def create_session(req: CreateSessionRequest, request: Request) -> JSONResponse:
         if not cfg.development:
+            if "site_id" not in req.model_fields_set:
+                req.site_id = cfg.site_id
             if req.site_id != cfg.site_id:
                 raise HTTPException(403, "Obra no autorizada.")
             req.inspector_id = request.state.account["actor_id"]
@@ -1012,6 +1044,7 @@ def create_app(
         ai_indication: dict[str, object] = {}
         photo_quality_dict: dict[str, object] | None = None
         photo_rejected = False
+        new_primary_photo = False
         acoustic_result_dict: dict[str, object] | None = None
         acoustic_check: dict[str, object] | None = inst.acoustic_check
         detected_acoustic = acoustic_classification
@@ -1160,6 +1193,7 @@ def create_app(
                     evidence_urls = {k: v for k, v in evidence_urls.items() if not k.startswith("PHOTO_")}
                     evidence_urls["PHOTO"] = saved_jpg.relative_url
                     evidence_ids.append(saved_jpg.file_id)
+                    new_primary_photo = True
             except HTTPException:
                 raise
             except Exception as exc:  # noqa: BLE001 — validación explícita foto
@@ -1275,6 +1309,8 @@ def create_app(
         # No silenciar un hallazgo informado aunque la fotografía sea rechazada.
         # Al contar evidencia, una captura nueva rechazada no puede reemplazar la evidencia anterior.
         missing, missing_msg = missing_evidence_prompt(step, provided_kinds)
+        # La instancia conserva el alcance original aunque cambie el protocolo en disco.
+        all_required_evidence = not missing and set(inst.required_evidence).issubset(provided_kinds)
         if photo_rejected:
             missing_msg = "Foto insuficiente; repite la captura. " + "; ".join(
                 str(issue) for issue in (photo_quality_dict or {}).get("issues", [])
@@ -1298,12 +1334,8 @@ def create_app(
             next_visual_rejection = primary_rejection or build_alignment_payload(
                 step=step, verdict="UNCERTAIN" if next_visual_status == "pending_visual_verification" else "QUALITY"
             )
-        elif "PHOTO" in evidence_urls and not rejected:
+        elif new_primary_photo and not rejected and all_required_evidence:
             next_visual_status = "aligned"
-            next_requires_recapture = False
-            next_visual_rejection = None
-        elif outcome in ("NOT_APPLICABLE", "DEFERRED"):
-            next_visual_status = inst.visual_validation_status
             next_requires_recapture = False
             next_visual_rejection = None
         else:
@@ -1404,7 +1436,7 @@ def create_app(
                     session_id=session_id,
                     instance_id=instance_id,
                     review_status="PENDING_REVIEW",
-                    evidence_pending=bool(missing or rejected) or photo_rejected or next_requires_recapture,
+                    evidence_pending=not all_required_evidence or bool(rejected) or photo_rejected or next_requires_recapture,
                     visual_validation_status=next_visual_status,
                     requires_recapture=next_requires_recapture,
                     contract_match_verified=matched_contract is not None,
@@ -1422,7 +1454,7 @@ def create_app(
                         i for i in storage.list_pending_outbox() if i.observation_id == obs_id
                     ]
                     if pending:
-                        target_dispatcher = demo_dispatcher if _is_demo_request(request) else dispatcher
+                        target_dispatcher = demo_dispatcher if _is_demo_request(request) or session.site_id == DEMO_SITE_ID else dispatcher
                         target_dispatcher.dispatch_item(pending[0])
                     created_obs = storage.get_observation(obs_id) or created_obs
 
@@ -1458,8 +1490,11 @@ def create_app(
             content_sha256=content_sha256,
         )
         storage.record_control_attempt_and_update(attempt, updated_inst)
-        if not online_visual_rejected and "PHOTO" in evidence_urls and not next_requires_recapture:
-            storage.resolve_observation_recapture(session_id, instance_id, evidence_urls["PHOTO"])
+        if new_primary_photo and all_required_evidence and not rejected and not next_requires_recapture:
+            storage.resolve_observation_recapture(session_id, instance_id, evidence_urls["PHOTO"],
+                                                attempt_id=attempt_id)
+            if created_obs is not None:
+                created_obs = storage.get_observation(created_obs.observation_id) or created_obs
 
         snapshot = _build_session_snapshot(session_id, request)
         response_payload = {
@@ -1772,12 +1807,14 @@ def create_app(
         unit_id: str = Form(...),
         room_code: str = Form(...),
         step_code: str = Form(...),
-        site_id: str = Form(default=DEFAULT_SITE_ID),
+        site_id: str | None = Form(default=None),
         inspector_note: str = Form(default=""),
         acoustic_classification: AcousticClassification | None = Form(default=None),
         photo: UploadFile | None = File(default=None),
     ) -> JSONResponse:
         """Registra observación directa; contrato P1 es opcional (no bloquea P0)."""
+        if site_id is None:
+            site_id = cfg.site_id
         proto = _require_protocols()
         if not cfg.development and site_id != cfg.site_id:
             raise HTTPException(403, "Obra no autorizada.")
@@ -1882,7 +1919,7 @@ def create_app(
                 i for i in storage.list_pending_outbox() if i.observation_id == observation_id
             ]
             if pending:
-                target_dispatcher = demo_dispatcher if _is_demo_request(request) else dispatcher
+                target_dispatcher = demo_dispatcher if _is_demo_request(request) or site_id == DEMO_SITE_ID else dispatcher
                 target_dispatcher.dispatch_item(pending[0])
             stored = storage.get_observation(observation_id) or stored
             await hub.broadcast({"type": "observation.created", "observation": public_observation(stored.model_dump(), request)})
@@ -2113,6 +2150,8 @@ def create_app(
         report = storage.get_report(report_id)
         if report is None or report.site_id != cfg.site_id:
             raise HTTPException(404, "Informe fuera de esta obra.")
+        if report.site_id == DEMO_SITE_ID:
+            raise HTTPException(409, "Modo demo: envío externo a Telegram deshabilitado.")
         destination = _telegram_destination(report)
         if (
             cfg.offline_mode

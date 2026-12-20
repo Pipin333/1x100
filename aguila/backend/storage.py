@@ -932,16 +932,41 @@ class AguilaV2Storage:
             return updated
 
     def resolve_observation_recapture(
-        self, session_id: str, instance_id: str, evidence_before_url: str
+        self, session_id: str, instance_id: str, evidence_before_url: str, *, attempt_id: str | None = None
     ) -> None:
         """Desbloquea observaciones abiertas cuando el control recibe nueva foto alineada."""
+        if attempt_id is None:
+            return
         with self._connect() as conn:
+            control_row = conn.execute(
+                "SELECT payload_json FROM control_instances WHERE instance_id = ? AND session_id = ?",
+                (instance_id, session_id),
+            ).fetchone()
+            if control_row is None:
+                return
+            control = ControlInstance.model_validate_json(control_row["payload_json"])
+            if (control.latest_attempt_id != attempt_id or control.requires_recapture
+                    or control.visual_validation_status != "aligned"
+                    or not set(control.required_evidence).issubset(control.provided_evidence)
+                    or control.evidence_urls.get("PHOTO") != evidence_before_url):
+                return
+            attempt_row = conn.execute(
+                "SELECT payload_json FROM control_attempts WHERE attempt_id = ? AND instance_id = ?",
+                (attempt_id, instance_id),
+            ).fetchone()
+            if attempt_row is None:
+                return
+            attempt = ControlAttempt.model_validate_json(attempt_row["payload_json"])
+            if not any(evidence_before_url == f"/api/v1/evidence/{eid}.jpg" for eid in attempt.evidence_ids):
+                return
             rows = conn.execute(
                 "SELECT payload_json FROM observations WHERE status != 'VERIFIED_CLOSED'"
             ).fetchall()
             for r in rows:
                 rec = ObservationRecord.model_validate_json(r["payload_json"])
-                if rec.session_id == session_id and rec.instance_id == instance_id:
+                if (rec.session_id == session_id and rec.instance_id == instance_id
+                        and (rec.evidence_pending or rec.requires_recapture
+                             or rec.visual_validation_status in ("rejected_evidence", "pending_visual_verification"))):
                     updated = rec.model_copy(
                         update={
                             "evidence_before_url": evidence_before_url,
@@ -974,6 +999,8 @@ class AguilaV2Storage:
                 return None
             rec = ObservationRecord.model_validate_json(row["payload_json"])
             if decision == "APPROVE_CLOSE":
+                if rec.evidence_pending:
+                    raise ValueError("Existe evidencia obligatoria pendiente.")
                 if not (rec.evidence_after_url or "").strip():
                     raise ValueError(
                         "Se requiere evidencia fotográfica posterior de reparación antes de aprobar el cierre."
