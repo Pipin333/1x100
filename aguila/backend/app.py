@@ -110,7 +110,7 @@ from aguila.domain.session_engine import (
 )
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,100}$")
-AUTHORIZED_REVIEW_ROLES = {"QUALITY_LEAD", "SITE_MANAGER"}
+AUTHORIZED_REVIEW_ROLES = {"QUALITY_LEAD", "SITE_MANAGER", "ADMIN"}
 DEFAULT_SITE_ID = "OBRA-LOS-CASTANOS"
 MAX_PHOTOS_PER_TURN = 4
 
@@ -170,7 +170,11 @@ class AppSettings:
             frontend_dist_dir=Path(os.getenv("AGUILA_FRONTEND_DIST", "frontend/dist")),
             offline_mode=os.getenv("AGUILA_OFFLINE_MODE", "true").lower() == "true",
             development=os.getenv("AGUILA_ENV") == "development",
-            demo_login=os.getenv("AGUILA_DEMO_LOGIN", "false").strip().lower() == "true",
+            demo_login=(
+                os.getenv("AGUILA_DEMO_LOGIN")
+                if os.getenv("AGUILA_DEMO_LOGIN") is not None
+                else os.getenv("AGUILA_DEMO_LOGIN_ENABLED", "false")
+            ).strip().lower() == "true",
             site_id=os.getenv("AGUILA_SITE_ID", DEFAULT_SITE_ID),
             telegram_dry_run=os.getenv("TELEGRAM_DRY_RUN", "true").lower() == "true",
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
@@ -304,6 +308,11 @@ def create_app(
         channel=channel,
         offline_mode=cfg.offline_mode,
     )
+    demo_dispatcher = OutboxDispatcher(
+        storage=storage,
+        channel=SimulatedTelegramChannel(mode="ok"),
+        offline_mode=False,
+    )
     vlm_analyzer: VlmAnalyzer = analyzer or DeterministicOfflineAnalyzer()
     foundry = FoundryClient.from_env()
     visual_service = VisualEvidenceService(foundry=foundry)
@@ -372,6 +381,11 @@ def create_app(
         if payload is not None and not cfg.development and request.state.account["role"] == "INSPECTOR":
             return {**payload, "remediation_decision": None}
         return payload
+
+    def _is_demo_request(req: Request | None) -> bool:
+        if req is None or cfg.development:
+            return False
+        return bool(getattr(req.state, "account", {}).get("demo"))
 
     app.state.settings = cfg
     app.state.storage = storage
@@ -475,7 +489,17 @@ def create_app(
         report: InspectionReportVersion,
         *,
         force_send: bool = False,
+        demo_mode: bool = False,
     ) -> tuple[InspectionReportVersion, NotificationResult | None]:
+        if demo_mode:
+            if report.delivery_status != "LOCAL_ONLY" or report.telegram_destination is not None:
+                updated = storage.update_report_delivery(report.report_id, "LOCAL_ONLY", None)
+                if updated is not None:
+                    report = updated
+            return report, NotificationResult(
+                outcome="OFFLINE_LOCAL",
+                error="Modo demo: notificación externa a Telegram simulada localmente.",
+            )
         if isinstance(channel, SimulatedTelegramChannel):
             if not force_send:
                 return report, None
@@ -1306,7 +1330,8 @@ def create_app(
                         i for i in storage.list_pending_outbox() if i.observation_id == obs_id
                     ]
                     if pending:
-                        dispatcher.dispatch_item(pending[0])
+                        target_dispatcher = demo_dispatcher if _is_demo_request(request) else dispatcher
+                        target_dispatcher.dispatch_item(pending[0])
                     created_obs = storage.get_observation(obs_id) or created_obs
 
         updated_inst = inst.model_copy(
@@ -1497,8 +1522,9 @@ def create_app(
             pending_rank = {iid: i for i, iid in enumerate(report.organization.ordered_pending_ids)}
             report.findings.sort(key=lambda item: findings_rank.get(str(item["observation_id"]), len(findings_rank)))
             report.omitted_controls.sort(key=lambda item: pending_rank.get(str(item["instance_id"]), len(pending_rank)))
+        demo_req = _is_demo_request(request)
         async_delivery = (
-            foundry is not None and assignment is not None and not cfg.offline_mode
+            not demo_req and foundry is not None and assignment is not None and not cfg.offline_mode
             and isinstance(channel, TelegramHttpChannel) and channel.is_enabled()
         )
         if async_delivery:
@@ -1513,12 +1539,14 @@ def create_app(
             active_report_dispatches.add(report.report_id)
             background_tasks.add_task(_dispatch_created_report, report)
         elif assignment is not None:
-            report, _ = await _dispatch_report_via_channel(report, force_send=False)
+            report, _ = await _dispatch_report_via_channel(
+                report, force_send=False, demo_mode=demo_req
+            )
         await hub.broadcast({"type": "report.created", "report": report.public_payload()})
         return JSONResponse(status_code=201, content=report.public_payload())
 
     @app.post("/api/v1/reports/{report_id}/send-telegram")
-    async def send_report_telegram(report_id: str) -> dict[str, Any]:
+    async def send_report_telegram(request: Request, report_id: str) -> dict[str, Any]:
         """Envía o reenvía un informe versionado al bot de Telegram configurado."""
         report = storage.get_report(report_id)
         if report is None:
@@ -1529,7 +1557,9 @@ def create_app(
             raise HTTPException(409, "El envío del informe está en curso.")
         active_report_dispatches.add(report_id)
         try:
-            updated_report, res = await _dispatch_report_via_channel(report, force_send=True)
+            updated_report, res = await _dispatch_report_via_channel(
+                report, force_send=True, demo_mode=_is_demo_request(request)
+            )
         finally:
             active_report_dispatches.discard(report_id)
         await hub.broadcast({"type": "report.updated", "report": updated_report.public_payload()})
@@ -1725,7 +1755,8 @@ def create_app(
                 i for i in storage.list_pending_outbox() if i.observation_id == observation_id
             ]
             if pending:
-                dispatcher.dispatch_item(pending[0])
+                target_dispatcher = demo_dispatcher if _is_demo_request(request) else dispatcher
+                target_dispatcher.dispatch_item(pending[0])
             stored = storage.get_observation(observation_id) or stored
             await hub.broadcast({"type": "observation.created", "observation": public_observation(stored.model_dump(), request)})
 
@@ -1891,8 +1922,12 @@ def create_app(
         }
 
     @app.post("/api/v1/reports/{report_id}/proposals/{observation_id}/send-telegram")
-    async def request_resolution(report_id: str, observation_id: str) -> dict[str, str]:
+    async def request_resolution(
+        request: Request, report_id: str, observation_id: str
+    ) -> dict[str, str]:
         """Solicitud del encargado. No registra una decisión ni modifica el hallazgo."""
+        if _is_demo_request(request):
+            raise HTTPException(409, "Modo demo: envío externo a Telegram deshabilitado.")
         report = storage.get_report(report_id)
         if report is None or report.site_id != cfg.site_id:
             raise HTTPException(404, "Informe fuera de esta obra.")

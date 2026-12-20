@@ -29,6 +29,7 @@ DEMO_ACCOUNTS = {
                   "AGUILA_DEMO_ENCARGADO_PASSWORD"),
 }
 MANAGERS = {"SITE_MANAGER", "QUALITY_LEAD"}
+ALL_ROLES = MANAGERS | {"INSPECTOR", "ADMIN"}
 MANAGER_ROUTES = {
     "/api/v1/manager/inbox",
     "/api/v1/manager/dashboard",
@@ -129,9 +130,11 @@ def install_access(app: FastAPI, development: bool, site_id: str, demo: bool = F
         user = await provider("user", token)
         meta = user.get("app_metadata") or {}
         role = meta.get("aguila_role")
-        if not user.get("id") or role not in MANAGERS | {"INSPECTOR"} or meta.get("site_id") != site_id:
+        if not user.get("id") or role not in ALL_ROLES or meta.get("site_id") != site_id:
             raise HTTPException(403, "Acceso no autorizado para esta obra.")
-        account = {"actor_id": user["id"], "role": role, "site_id": site_id}
+        account: dict[str, Any] = {"actor_id": user["id"], "role": role, "site_id": site_id}
+        if role == "ADMIN":
+            account["can_switch_role"] = True
         if demo and str(user.get("email", "")).endswith(DEMO_DOMAIN):
             account["demo"] = True
         return account
@@ -196,6 +199,8 @@ def install_access(app: FastAPI, development: bool, site_id: str, demo: bool = F
         request.state.account = account
         if request.path_params.get("site_id", site_id) != site_id:
             raise HTTPException(403, "Obra no autorizada.")
+        if account["role"] == "ADMIN":
+            return
         manager_only = path in MANAGER_ROUTES or request.method in {"PUT", "DELETE"}
         if manager_only and account["role"] not in MANAGERS:
             raise HTTPException(403, "Requiere encargado.")

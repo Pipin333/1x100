@@ -57,6 +57,7 @@ ActorRole = Literal[
     "QUALITY_LEAD",
     "SITE_MANAGER",
     "PROCUREMENT",
+    "ADMIN",
 ]
 UnitHandoverStatus = Literal["READY_FOR_HANDOVER", "BLOCKED_FOR_HANDOVER"]
 CertaintyLevel = Literal["BAJA", "MEDIA", "ALTA"]

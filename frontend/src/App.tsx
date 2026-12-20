@@ -39,7 +39,11 @@ import type {
   SiteAssignment,
 } from "./types";
 
-import type { Identity } from "./AccessGate";
+import {
+  canUserSwitchRole,
+  initialAppRole,
+  type Identity,
+} from "./lib/accessUi";
 const ROLE_STORAGE_KEY = "aguila_role_v1";
 // Ruta de la demo: los 4 recintos del DEPTO-302 vienen marcados; el inspector solo quita lo que no corresponde.
 const DEMO_ROOMS = ["BANO_PRINCIPAL", "COCINA", "TABLERO_ELECTRICO", "DORMITORIO_ESTAR"];
@@ -69,10 +73,14 @@ export default function App({
   onGoLanding?: () => void;
 }) {
   const DEFAULT_SITE_ID = identity.site_id;
-  const [role, setRole] = useState<AppRole | null>(() => identity.development
-    ? readSavedRole()
-    : identity.role === "INSPECTOR" ? "inspector" : "manager");
-  selectOfflineStore(identity.development ? "" : [identity.site_id,identity.actor_id,role].join(":"));
+  const allowRoleSwitch = canUserSwitchRole(identity);
+  const [role, setRole] = useState<AppRole | null>(() =>
+    initialAppRole(identity, readSavedRole())
+  );
+  const storeScope = identity.development
+    ? ""
+    : [identity.site_id, identity.actor_id, role ?? "inspector"].join(":");
+  selectOfflineStore(storeScope);
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [protocols, setProtocols] = useState<ProtocolsPayload | null>(null);
   const [assignment, setAssignment] = useState<SiteAssignment | null>(null);
@@ -1189,7 +1197,11 @@ export default function App({
         role={role}
         online={online}
         pendingOpsCount={pendingOpsCount}
-        onChangeRole={identity.development ? handleClearRole : onLogout}
+        demoMode={Boolean(identity.demo)}
+        canSwitchRole={allowRoleSwitch}
+        development={Boolean(identity.development)}
+        onChangeRole={allowRoleSwitch ? handleClearRole : onLogout}
+        onLogout={onLogout}
         onSyncQueue={syncOutbox}
       />
 
