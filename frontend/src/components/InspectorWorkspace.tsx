@@ -4,6 +4,7 @@ import { getVisualGuideForItem } from "../constants/visualGuides";
 import { TrackerStrip } from "./DesignPrimitives";
 import { buildSessionTracker } from "../lib/analyticsLayout";
 import { evaluateStep, measurementBlocker } from "../lib/normativeCheck";
+import { BEDROOM_STEP, bedroomGuideElements, VISIBLE_ELEMENT_LABELS } from "../lib/bedroomVisualGuide";
 import { NormativeCheckPanel } from "./NormativeCheckPanel";
 import type { InspectionPlan } from "../lib/planRooms";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -914,7 +915,9 @@ export function InspectorWorkspace({
                   const allRequiredDone = missingEvidence.length === 0;
                   const hasRejectedPhoto = photoChecks.some((p) => !p.isAcceptable);
                   const defs = protocols?.normative_checks?.[activeCtrl.step_code] ?? [];
-                  const blocker = measurementBlocker(evaluateStep(defs, normativeInputs));
+                  const blocker = measurementBlocker(evaluateStep(defs, normativeInputs), activeCtrl.required_evidence.includes("PHOTO"));
+                  const bedroom = activeCtrl.step_code === BEDROOM_STEP;
+                  const visualElements = bedroomGuideElements(activeCtrl.step_code, photoChecks);
                   const pendingCapture = photoChecks.some(
                     (p) => p.reviewPending && p.visualValidationStatus !== "pending_sync"
                   );
@@ -1027,7 +1030,7 @@ export function InspectorWorkspace({
                       </div>
 
                       {defs.length > 0 && (
-                        <details className="norm-optional ag-norm-disclosure">
+                        <details className="norm-optional ag-norm-disclosure" open={visualElements.length > 0 || undefined}>
                           <summary className="ag-norm-summary">
                             <span>
                               {blocker ? "Verificación normativa y tramos" : "Criterios normativos y tramos"}
@@ -1053,6 +1056,8 @@ export function InspectorWorkspace({
                             inputs={normativeInputs}
                             notice={protocols?.normative_exam?.notice ?? null}
                             onChange={onNormativeInputsChange}
+                            bedroom={bedroom}
+                            visualElements={visualElements}
                           />
                         </details>
                       )}
@@ -1228,6 +1233,9 @@ export function InspectorWorkspace({
                                         ×
                                       </button>
                                     </div>
+                                    {!p.reviewPending && !!p.visibleElements?.length && (
+                                      <span className="photo-element-label">{p.visibleElements.map(element => VISIBLE_ELEMENT_LABELS[element]).join(", ")}</span>
+                                    )}
                                     <div
                                       className={`photo-telemetry-bar ${p.isAcceptable && !p.reviewPending ? "ok" : "warn"}`}
                                       aria-live="polite"

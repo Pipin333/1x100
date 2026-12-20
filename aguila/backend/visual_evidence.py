@@ -232,6 +232,28 @@ def corroborates(step_code: str, description: str) -> bool:
     return True
 
 
+def bedroom_visible_elements(text: str) -> list[str]:
+    """Return only positively described bedroom elements for UI guidance."""
+    normalized = _norm_ascii(text)
+    terms = re.compile(r"\b(?:puerta\w*|ventana\w*|pared\w*|muro\w*|pintura\w*|pintad\w*)\b")
+    found: set[str] = set()
+    for clause in re.split(r"[.!?;]|\b(?:pero|aunque|en cambio|sin embargo)\b", normalized):
+        denied = re.match(r"\s*no\s+(?:hay|se\s+(?:ve\w*|observa\w*|distingue\w*|aprecia\w*))\b", clause)
+        positive = re.search(r"\b(?:se\s+(?:ve\w*|observa\w*|distingue\w*|aprecia\w*)|(?<!no )hay|aparece\w*)\b", clause)
+        if denied and not positive:
+            continue
+        for match in terms.finditer(clause):
+            prefix = clause[max(0, match.start() - 40):match.start()]
+            suffix = clause[match.end():match.end() + 20]
+            if re.search(r"\b(?:no\s+(?:(?:se\s+)?(?:ve\w*|observa\w*|distingue\w*|aprecia\w*|hay|aparece\w*|identifica\w*|tiene\w*|presenta\w*))|sin|ausencia\s+de|ningun\w*)\b(?:\s+\w+){0,6}\s*$", prefix):
+                continue
+            if re.match(r"\s*(?:ausente\w*|no\s+(?:visible\w*|presente\w*))\b", suffix):
+                continue
+            obj = match.group(0)
+            found.add("DOOR" if obj.startswith("puerta") else "WINDOW" if obj.startswith("ventana") else "PAINT")
+    return sorted(found)
+
+
 def build_alignment_payload(
     *,
     step: InspectionStepDefinition,
@@ -478,6 +500,8 @@ class VisualEvidenceService:
                     "visible": visible_text,
                     "second_verdict": "MATCH" if supported else "UNCERTAIN",
                 }
+                if supported and step.step_code == "PUERTAS_VENTANAS_Y_PINTURA":
+                    result["visible_elements"] = bedroom_visible_elements(visible_text)
         except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError, Image.DecompressionBombError):
             if result.get("initial_verdict"):
                 uncertain_payload = build_alignment_payload(

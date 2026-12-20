@@ -26,6 +26,7 @@ import {
 import { formatEvidenceKind, formatPhotoIssues } from "./lib/labels";
 import { processAndCheckPhoto, type ClientPhotoCheck } from "./lib/photoCheck";
 import { parseVisualAlignmentResponse, formatVisualRejectionAlert, type VisualAlignmentResult } from "./lib/visualGate";
+import { reviewElements, VISIBLE_ELEMENT_LABELS } from "./lib/bedroomVisualGuide";
 import { speakSpanish, stopSpeaking } from "./lib/voice";
 import { evaluateStep, measurementBlocker, serializeInputs } from "./lib/normativeCheck";
 import type {
@@ -968,6 +969,7 @@ export default function App({
                 { method: "POST", body: fd, signal: AbortSignal.timeout(45000) }
               );
               const review = await response.json().catch(() => null);
+              check.visibleElements = reviewElements(review);
               const parsedRejection = parseVisualAlignmentResponse(
                 response.status,
                 review,
@@ -993,6 +995,7 @@ export default function App({
               ) {
                 check.reviewPending = true;
                 check.visualValidationStatus = "pending_visual_verification";
+                check.reviewMessage = typeof review?.message === "string" ? review.message : undefined;
                 pendingReview = true;
               } else {
                 check.reviewPending = false;
@@ -1034,7 +1037,8 @@ export default function App({
       } else if (processed.some(p => p.visualValidationStatus === "pending_sync")) {
         setBanner({kind: "info", text: "Foto guardada localmente (pending_sync). Se verificará automáticamente al recuperar conexión."});
       } else if (processed.some(p => p.reviewPending)) {
-        setBanner({kind: "warn", text: "Foto conservada para revisión. Repite la toma o guarda el control pendiente."});
+        const pending = processed.find(p => p.reviewPending);
+        setBanner({kind: "warn", text: pending?.reviewMessage ?? "Foto conservada para revisión. Repite la toma o guarda el control pendiente."});
       } else if (pendingReview && !bad) {
         setBanner({kind: "warn", text: "Foto pendiente de verificación al sincronizar."});
       } else if (bad) {
@@ -1044,9 +1048,11 @@ export default function App({
         });
       } else {
         const last = processed[processed.length - 1];
+        const elements = [...new Set(processed.flatMap(photo => photo.visibleElements ?? []))];
+        const identified = elements.length ? ` · ${elements.map(element => VISIBLE_ELEMENT_LABELS[element]).join(", ")}. Revisa los criterios sugeridos.` : "";
         setBanner({
           kind: "ok",
-          text: `${processed.length > 1 ? `${processed.length} fotos listas` : "Foto lista"} (${Math.round(last.sizeBytes / 1024)} KB · buena nitidez).`,
+          text: `${processed.length > 1 ? `${processed.length} fotos listas` : "Foto lista"} (${Math.round(last.sizeBytes / 1024)} KB · buena nitidez)${identified || "."}`,
         });
       }
     } catch {

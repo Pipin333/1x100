@@ -79,6 +79,7 @@ test('applicable measurements must be complete and valid before conformity', () 
   assert.ok(measurementBlocker([evaluateRule(S15, val('altura_mecanismo_m', '0.96'))]));
   assert.equal(measurementBlocker([evaluateRule(H01, val('altura_piso_cielo_m', '2.4'))]), null);
   assert.equal(measurementBlocker([evaluateRule(H01, { aplica: false, valores: {} })]), null);
+  assert.match(measurementBlocker([evaluateRule(H01, { aplica: false, valores: {} })], true), /Todas las reglas/);
   assert.equal(measurementBlocker([evaluateRule({ ...PIN, measures: [] })]), null);
 });
 

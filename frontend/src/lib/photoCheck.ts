@@ -14,6 +14,8 @@ export interface PhotoQualityMetrics {
 
 export interface ClientPhotoCheck {
   reviewPending?: boolean;
+  reviewMessage?: string;
+  visibleElements?: import("./bedroomVisualGuide").VisibleElement[];
   visualValidationStatus?: "pending_sync" | "aligned" | "rejected_evidence" | "pending_visual_verification";
   sha256: string;
   blob: Blob;
