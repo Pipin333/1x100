@@ -226,6 +226,23 @@ class TelegramHttpChannel:
             latency_ms=latency,
         )
 
+    def send_proposal(self, caption: str, document: bytes) -> NotificationResult:
+        """Envía documento HTML con alternativas de remediación para un hallazgo."""
+        if not self.is_enabled():
+            return NotificationResult(outcome="OFFLINE_LOCAL")
+        with self._client() as client:
+            ok, mid, err, uncertain = self._post_api(
+                client,
+                "sendDocument",
+                data={"chat_id": self.chat_id, "caption": caption},
+                files={"document": ("Aguila_propuesta.html", document, "text/html")},
+            )
+        return NotificationResult(
+            outcome="PROVIDER_ACCEPTED" if ok else ("TIMEOUT_UNCERTAIN" if uncertain else "FAILED"),
+            provider_message_id=mid,
+            error=err,
+        )
+
     def send_report(self, bundle: RenderedReportBundle) -> NotificationResult:
         """Envía tarjeta PNG, resumen técnico HTML, documento HTML adjunto y fotos."""
         t0 = time.monotonic()
@@ -277,7 +294,7 @@ class TelegramHttpChannel:
                 warnings.append(err_msg)
 
             # 3. Documento ejecutivo HTML autocontenido (con fotos embebidas)
-            ok_doc, _, err_doc, _ = self._post_api(
+            ok_doc, _, err_doc, doc_timeout = self._post_api(
                 client,
                 "sendDocument",
                 data={
@@ -329,7 +346,7 @@ class TelegramHttpChannel:
             required_parts.add("evidence_photos")
         complete = required_parts.issubset(sent_parts)
         return NotificationResult(
-            outcome="PROVIDER_ACCEPTED" if complete else "FAILED",
+            outcome="PROVIDER_ACCEPTED" if complete else ("TIMEOUT_UNCERTAIN" if (doc_timeout and not ok_doc) else "FAILED"),
             provider_message_id=card_msg_id,
             error="; ".join(warnings) if warnings else (None if complete else "Entrega parcial del informe."),
             latency_ms=(time.monotonic() - t0) * 1000.0,
