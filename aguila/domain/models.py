@@ -375,6 +375,24 @@ class SessionMetrics(BaseModel):
     compliance_label: str
 
 
+class ReportOrganization(BaseModel):
+    """Orden editorial validado, separado de las métricas y decisiones humanas."""
+
+    engine: Literal["AZURE_FOUNDRY", "DETERMINISTIC_FALLBACK"]
+    agent_version: str | None = None
+    ordered_observation_ids: list[str] = Field(default_factory=list)
+    ordered_pending_ids: list[str] = Field(default_factory=list)
+
+
+class ReportRenderSnapshot(BaseModel):
+    """Datos que alimentaron una versión emitida, sin presupuestos de reparación."""
+
+    site_name: str
+    handover_status: UnitHandoverStatus
+    controls: list[ControlInstance]
+    observations: list[ObservationRecord]
+
+
 class InspectionReportVersion(BaseModel):
     """Versión inmutable del informe entregado al encargado de obra."""
 
@@ -406,6 +424,12 @@ class InspectionReportVersion(BaseModel):
     # Golpe por control: sugerencia comparada con la referencia y decisión del inspector.
     acoustic_exam: list[dict[str, object]] = Field(default_factory=list)
     acoustic_notice: str | None = None
+    organization: ReportOrganization | None = None
+    render_snapshot: ReportRenderSnapshot | None = None
+
+    def public_payload(self) -> dict[str, Any]:
+        # The frozen render facts stay in server storage, not in every mobile snapshot.
+        return self.model_dump(exclude={"render_snapshot"})
 
 
 class HumanReviewDecision(BaseModel):
