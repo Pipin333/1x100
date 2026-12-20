@@ -914,6 +914,7 @@ export default function App({
               const review = response.ok ? await response.json() : null;
               if (review?.verdict === "UNCERTAIN") {
                 check.reviewPending = true;
+                check.reviewMessage = typeof review.message === "string" ? review.message : undefined;
               } else if (["WRONG_OBJECT", "QUALITY"].includes(review?.verdict)) {
                 rejection = review.message;
               } else if (review?.verdict !== "MATCH" && review?.verdict !== "OFF") {
@@ -943,7 +944,8 @@ export default function App({
       if (rejected.length) {
         setBanner({kind: "warn", text: `${rejected.length} foto(s) sin adjuntar. ${rejected[0]}`});
       } else if (processed.some(p => p.reviewPending)) {
-        setBanner({kind: "warn", text: "Foto conservada para revisión. Repite la toma o guarda el control pendiente."});
+        const pending = processed.find(p => p.reviewPending);
+        setBanner({kind: "warn", text: pending?.reviewMessage ?? "Foto conservada para revisión. Repite la toma o guarda el control pendiente."});
       } else if (pendingReview && !bad) {
         setBanner({kind: "warn", text: "Foto pendiente de verificación al sincronizar."});
       } else if (bad) {
