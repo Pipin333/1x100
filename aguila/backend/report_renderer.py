@@ -302,7 +302,9 @@ def render_report_card_png(
         draw.rounded_rectangle([pad_x, row_y, right_x, row_y + 76], radius=12, fill="#F0FDF4", outline="#BBF7D0", width=1)
         draw.text((pad_x + 20, row_y + 25), "Sin hallazgos observados en los controles evaluados de esta visita.", fill="#166534", font=f_body_bold)
     else:
-        ordered = sorted(observations, key=lambda o: (o.severity != "CRITICAL", o.created_at))[:3]
+        ordered = (observations if report.organization else sorted(
+            observations, key=lambda o: (o.severity != "CRITICAL", o.created_at)
+        ))[:3]
         for idx, obs in enumerate(ordered):
             ry0 = row_y + idx * 74
             ry1 = ry0 + 64
@@ -343,6 +345,13 @@ def render_report_card_png(
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
+
+
+def _ordered_omissions(report: InspectionReportVersion) -> list[dict[str, object]]:
+    if not report.organization:
+        return report.omitted_controls
+    rank = {item: index for index, item in enumerate(report.organization.ordered_pending_ids)}
+    return sorted(report.omitted_controls, key=lambda item: rank.get(str(item.get("instance_id")), len(rank)))
 
 
 def render_telegram_messages(
@@ -423,13 +432,16 @@ def render_telegram_messages(
     if report.omitted_controls:
         lines.append("")
         lines.append(f"<b>Controles pendientes/postergados ({len(report.omitted_controls)}):</b>")
-        for om in report.omitted_controls[:5]:
+        for om in _ordered_omissions(report)[:5]:
             lines.append(
                 f"• {esc(str(om.get('title', om.get('step_code', ''))))}: {esc(_truncate(str(om.get('reason', '')), 110))}"
             )
 
     lines.append("")
     lines.append(f"<i>{esc(report.scope_limitation_note)}</i>")
+    if report.organization:
+        source = report.organization.agent_version or "Orden determinista local"
+        lines.append(f"<i>Organización de prioridades: {esc(source)}. Métricas y decisiones de inspección preservadas.</i>")
     lines.append("<i>Nota: Ninguna foto ni IA cierra hallazgos; la validación final corresponde al Encargado de Obra.</i>")
 
     full_html = "\n".join(lines)
@@ -563,7 +575,7 @@ def render_executive_html_report(
             f"<li><strong>{esc(str(o.get('title', o.get('step_code', ''))))}</strong> "
             f"({esc(_room_name(str(o.get('room_code', '')), o.get('room_label') and str(o.get('room_label')), protocols))}): "
             f"{esc(str(o.get('reason', '')))}</li>"
-            for o in report.omitted_controls
+            for o in _ordered_omissions(report)
         )
         omitted_html = (
             "<section class='section'>"
@@ -817,6 +829,7 @@ def render_executive_html_report(
 
     <section class="section">
       <h2>Hallazgos y evidencia ({len(observations)})</h2>
+      {f'<p class="cell-sub">Organización de prioridades: {esc(report.organization.agent_version or "Motor determinista local")}. Validación humana obligatoria.</p>' if report.organization else ''}
       {''.join(finding_cards) if finding_cards else "<p class='cell-sub'>No se registraron hallazgos en esta visita.</p>"}
     </section>
 
@@ -852,6 +865,9 @@ def build_report_bundle(
     vault: EvidenceVault | None = None,
 ) -> RenderedReportBundle:
     """Construye en un paso el PNG ejecutivo, mensajes Telegram, HTML y fotos adjuntas."""
+    if report.organization:
+        rank = {item: index for index, item in enumerate(report.organization.ordered_observation_ids)}
+        observations = sorted(observations, key=lambda obs: rank.get(obs.observation_id, len(rank)))
     card_png = render_report_card_png(
         report=report,
         site_name=site_name,
