@@ -191,6 +191,26 @@ def _norm_ascii(text: str) -> str:
     return unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
 
 
+def _corroborates_bedroom(text: str) -> bool:
+    terms = re.compile(r"\b(?:puerta\w*|ventana\w*|pared\w*|muro\w*|pintura\w*|pintad\w*)\b")
+    for clause in re.split(r"[.!?;]|\b(?:pero|aunque|en cambio|sin embargo)\b", text):
+        denied_clause = re.match(
+            r"\s*no\s+(?:hay|se\s+(?:ve\w*|observa\w*|distingue\w*|aprecia\w*))\b",
+            clause,
+        )
+        positive_clause = re.search(r"\b(?:se\s+(?:ve\w*|observa\w*|distingue\w*|aprecia\w*)|(?<!no )hay|aparece\w*)\b", clause)
+        if denied_clause and not positive_clause:
+            continue
+        for match in terms.finditer(clause):
+            prefix = clause[max(0, match.start() - 40):match.start()]
+            suffix = clause[match.end():match.end() + 20]
+            negated_before = re.search(r"\b(?:no\s+(?:(?:se\s+)?(?:ve\w*|observa\w*|distingue\w*|aprecia\w*|hay|aparece\w*|identifica\w*|tiene\w*|presenta\w*))|sin|ausencia\s+de|ningun\w*)\b(?:\s+\w+){0,6}\s*$", prefix)
+            negated_after = re.match(r"\s*(?:ausente\w*|no\s+(?:visible\w*|presente\w*))\b", suffix)
+            if not negated_before and not negated_after:
+                return True
+    return False
+
+
 def corroborates(step_code: str, description: str) -> bool:
     terms = VISUAL_TERMS.get(step_code)
     if not terms or not description:
@@ -198,6 +218,8 @@ def corroborates(step_code: str, description: str) -> bool:
     text = _norm_ascii(description)
     if _PROMPT_INJECTION_RE.search(text):
         return False
+    if step_code == "PUERTAS_VENTANAS_Y_PINTURA":
+        return _corroborates_bedroom(text)
     for pattern in terms:
         found_positive = False
         for match in re.finditer(r"\b(?:" + pattern + ")", text):

@@ -527,3 +527,63 @@ def test_inference_node_chat_accepts_up_to_4_images_and_rejects_5(monkeypatch):
         },
     )
     assert res_5.status_code == 422
+
+
+@pytest.mark.parametrize(("description", "expected"), [
+    ("Muro blanco liso sin manchas ni rayas.", True),
+    ("Se aprecia una pared clara sin defectos, con zócalo.", True),
+    ("No se ven puertas ni ventanas, pero se distingue un muro blanco.", True),
+    ("Una ventana cerrada con marco blanco.", True),
+    ("No hay puertas, ventanas ni paredes. Solo un mueble.", False),
+    ("No se distingue una pared ni una ventana.", False),
+    ("Mancha en el piso, no se ve pintura ni muro.", False),
+    ("Pintura no visible, solo un mueble.", False),
+])
+def test_bedroom_visible_objects_and_negative_descriptions(description, expected):
+    from aguila.backend.visual_evidence import corroborates
+
+    assert corroborates("PUERTAS_VENTANAS_Y_PINTURA", description) is expected
+
+
+@pytest.mark.parametrize("detail_available", [True, False])
+def test_bedroom_long_second_read_and_clear_failure(tmp_path, monkeypatch, detail_available):
+    original = httpx.AsyncClient
+    description = (
+        "Se distingue un muro blanco de terminación lisa, sin manchas evidentes. "
+        "El paño presenta una esquina visible y un zócalo claro. "
+        "También se aprecia el encuentro de la pared con el cielo y el borde de una ventana, "
+        "con iluminación lateral suficiente para observar sus superficies."
+    )
+    assert 140 < len(description) < 600
+
+    def respond(request):
+        payload = json.loads(request.content)
+        if payload["format"]["title"] == "PhotoRelevance":
+            value = {"verdict": "MATCH"}
+        elif payload["format"]["title"] == "DetailReview":
+            if not detail_available:
+                return httpx.Response(503)
+            value = {"visible": description}
+        else:
+            raise AssertionError("Unexpected schema")
+        return httpx.Response(200, json={"message": {"content": json.dumps(value)}})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond)))
+    client = _client(tmp_path, monkeypatch, remote=True)
+    url = _control(client, "PUERTAS_VENTANAS_Y_PINTURA").replace("/evaluate", "/photo-review")
+    response = client.post(url, files={"photo": ("paint.jpg", _jpeg(), "image/jpeg")})
+    assert response.status_code == 200
+    review = response.json()
+    assert review["initial_verdict"] == "MATCH"
+    if detail_available:
+        assert review["verdict"] == "MATCH"
+        assert review["visible"] == description
+    else:
+        assert review["verdict"] == "UNCERTAIN"
+        assert "segunda lectura no se completó" in review["message"]
+
+    flat = client.post(url, files={"photo": ("flat.jpg", _jpeg(flat=True), "image/jpeg")})
+    assert flat.status_code == 422
+    assert flat.json()["aligned"] is False
+    assert flat.json()["verdict"] == "QUALITY"
+    assert "nitidez" in flat.json()["rejection_reason"]

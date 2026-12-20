@@ -805,7 +805,17 @@ def create_app(
             return build_alignment_payload(
                 step=step, verdict="QUALITY", quality_issues=pq.issues or ["foto borrosa, oscura o sobreexpuesta"]
             )
-        return await visual_service.audit_photo(raw, step, room_code, scope)
+        review = await visual_service.audit_photo(raw, step, room_code, scope)
+        if (
+            review.get("verdict") == "UNCERTAIN"
+            and review.get("initial_verdict") == "MATCH"
+            and not review.get("second_read")
+        ):
+            review["message"] = (
+                "El elemento se identificó, pero la segunda lectura no se completó. "
+                "La foto se conserva para revisión."
+            )
+        return review
 
     async def check_relevance(raw, inst, step, proto):
         return await check_relevance_for_step(
