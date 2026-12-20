@@ -103,15 +103,17 @@ VISUAL_TERMS = {
 }
 
 
-def _corroborates_bedroom(text: str) -> bool:
-    """Allow a visible wall even when an unrelated defect or object is absent."""
+def bedroom_visible_elements(text: str) -> list[str]:
+    """Classify positively described elements for inspection guidance only."""
+    text = unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
     terms = VISUAL_TERMS["PUERTAS_VENTANAS_Y_PINTURA"][0]
     mentions = re.compile(
-        r"(?P<negative>\b(?:no\s+(?:se\s+)?(?:ve\w*|observa\w*|distingue\w*|aprecia\w*|hay|muestra\w*|aparece\w*|identifica\w*)"
+        r"(?P<negative>\b(?:no\s+(?:se\s+)?(?:ve\w*|observa\w*|distingue\w*|aprecia\w*|hay|muestra\w*|aparece\w*|identifica\w*|tiene\w*|presenta\w*)"
         r"|ausencia\s+de|(?:sin|ningun\w*)(?=\s+(?:(?:un|una|el|la|los|las)\s+)?(?:" + terms + r")))\b)"
         r"|(?P<positive>\b(?:se\s+(?:ve\w*|observa\w*|distingue\w*|aprecia\w*|identifica\w*)|hay|aparece\w*)\b)"
         r"|(?P<object>\b(?:" + terms + r"))"
     )
+    elements: set[str] = set()
     for clause in re.split(r"[.!?;]|\b(?:pero|aunque|en cambio|sin embargo)\b", text):
         negated = False
         for match in mentions.finditer(clause):
@@ -119,16 +121,22 @@ def _corroborates_bedroom(text: str) -> bool:
                 negated = True
             elif match.lastgroup == "positive":
                 negated = False
-            elif not negated and not re.match(r"\w*\s+(?:ausente\w*|no\s+visible\w*)\b", clause[match.end():]):
-                return True
-    return False
+            elif not negated and not re.match(r"\w*\s+(?:ausente\w*|no\s+(?:visible\w*|presente\w*))\b", clause[match.end():]):
+                obj = match.group("object")
+                if obj.startswith("puerta"):
+                    elements.add("DOOR")
+                elif obj.startswith("ventana"):
+                    elements.add("WINDOW")
+                else:
+                    elements.add("PAINT")
+    return sorted(elements)
 
 
 def corroborates(step_code: str, description: str) -> bool:
     terms = VISUAL_TERMS.get(step_code)
     text = unicodedata.normalize("NFKD", description.lower()).encode("ascii", "ignore").decode()
     if step_code == "PUERTAS_VENTANAS_Y_PINTURA":
-        return _corroborates_bedroom(text)
+        return bool(bedroom_visible_elements(text))
     if not terms or re.search(r"\b(no|sin|ausente|ningun|ninguna)\b", text):
         return False
     return all(re.search(r"\b(?:" + pattern + ")", text) for pattern in terms)
@@ -202,6 +210,8 @@ class VisualEvidenceService:
                     result.update(visible=detail.visible, second_verdict="MATCH" if supported else "UNCERTAIN")
                     if supported and first.verdict == "MATCH":
                         result["verdict"] = "MATCH"
+                        if step.step_code == "PUERTAS_VENTANAS_Y_PINTURA":
+                            result["visible_elements"] = bedroom_visible_elements(detail.visible)
         except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError, Image.DecompressionBombError):
             # Si falla la segunda lectura, conservar la duda de la primera.
             return result

@@ -190,7 +190,10 @@ export function evaluateRule(def: NormativeCheckDef, input?: NormativeInputs[str
   };
 }
 
-export function measurementBlocker(results: NormativeCheckResult[]): string | null {
+export function measurementBlocker(results: NormativeCheckResult[], requiresPhoto = false): string | null {
+  if (requiresPhoto && results.length && results.every(rule => rule.outcome === "NO_APLICA")) {
+    return "Todas las reglas están marcadas No aplica. Revisa cuáles corresponden al control.";
+  }
   for (const rule of results) {
     if (rule.outcome === "NO_APLICA") continue;
     const pending = rule.measures.find(m => m.ok !== true);

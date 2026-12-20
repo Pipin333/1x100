@@ -27,6 +27,7 @@ import { formatEvidenceKind, formatPhotoIssues } from "./lib/labels";
 import { processAndCheckPhoto, type ClientPhotoCheck } from "./lib/photoCheck";
 import { speakSpanish, stopSpeaking } from "./lib/voice";
 import { evaluateStep, measurementBlocker, serializeInputs } from "./lib/normativeCheck";
+import { reviewElements, VISIBLE_ELEMENT_LABELS } from "./lib/bedroomVisualGuide";
 import type {
   NormativeInputs,
   ControlInstance,
@@ -672,7 +673,7 @@ export default function App({
           ? ctrl.normative_checks ?? []
           : evaluateStep(normDefs, normativeInputs);
 
-    const blocker = measurementBlocker(localNormChecks);
+    const blocker = measurementBlocker(localNormChecks, ctrl.required_evidence.includes("PHOTO"));
     if (outcome === "CONFORMANT" && blocker) {
       setBanner({kind: "warn", text: blocker});
       return;
@@ -912,6 +913,7 @@ export default function App({
                 { method: "POST", body: fd, signal: AbortSignal.timeout(45000) }
               );
               const review = response.ok ? await response.json() : null;
+              check.visibleElements = reviewElements(review);
               if (review?.verdict === "UNCERTAIN") {
                 check.reviewPending = true;
                 check.reviewMessage = typeof review.message === "string" ? review.message : undefined;
@@ -955,9 +957,11 @@ export default function App({
         });
       } else {
         const last = processed[processed.length - 1];
+        const elements = [...new Set(processed.flatMap(photo => photo.visibleElements ?? []))];
+        const identified = elements.length ? ` · ${elements.map(element => VISIBLE_ELEMENT_LABELS[element]).join(", ")}. Revisa los criterios sugeridos.` : "";
         setBanner({
           kind: "ok",
-          text: `${processed.length > 1 ? `${processed.length} fotos listas` : "Foto lista"} (${Math.round(last.sizeBytes / 1024)} KB · buena nitidez).`,
+          text: `${processed.length > 1 ? `${processed.length} fotos listas` : "Foto lista"} (${Math.round(last.sizeBytes / 1024)} KB · buena nitidez)${identified || "."}`,
         });
       }
     } catch {

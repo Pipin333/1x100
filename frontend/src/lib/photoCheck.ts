@@ -1,3 +1,5 @@
+import type { VisibleElement } from "./bedroomVisualGuide";
+
 export const PHOTO_ANALYSIS_MAX_DIM = 640;
 export const PHOTO_MIN_SHARPNESS = 60;
 export const PHOTO_MOTION_BLUR_RATIO = 0.25;
@@ -15,6 +17,7 @@ export interface PhotoQualityMetrics {
 export interface ClientPhotoCheck {
   reviewPending?: boolean;
   reviewMessage?: string;
+  visibleElements?: VisibleElement[];
   blob: Blob;
   previewUrl: string;
   sizeBytes: number;

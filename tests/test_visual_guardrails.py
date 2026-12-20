@@ -530,6 +530,20 @@ def test_bedroom_visible_objects_and_negative_descriptions(description, expected
     assert corroborates("PUERTAS_VENTANAS_Y_PINTURA", description) is expected
 
 
+@pytest.mark.parametrize(("description", "expected"), [
+    ("Muro pintado blanco, sin puertas ni ventanas.", ["PAINT"]),
+    ("No se ven puertas ni ventanas, pero se observa una pared pintada.", ["PAINT"]),
+    ("Una puerta de madera junto a una ventana.", ["DOOR", "WINDOW"]),
+    ("Pared blanca. No se distingue la ventana.", ["PAINT"]),
+    ("Un muro pintado que no tiene puerta ni ventana.", ["PAINT"]),
+    ("No se observan puertas, ventanas ni muros.", []),
+])
+def test_bedroom_classification_only_uses_visible_elements(description, expected):
+    from aguila.backend.visual_evidence import bedroom_visible_elements
+
+    assert bedroom_visible_elements(description) == expected
+
+
 @pytest.mark.parametrize("detail_available", [True, False])
 def test_bedroom_long_second_read_and_clear_failure(tmp_path, monkeypatch, detail_available):
     original = httpx.AsyncClient
@@ -563,8 +577,10 @@ def test_bedroom_long_second_read_and_clear_failure(tmp_path, monkeypatch, detai
     if detail_available:
         assert review["verdict"] == "MATCH"
         assert review["visible"] == description
+        assert review["visible_elements"] == ["PAINT", "WINDOW"]
     else:
         assert review["verdict"] == "UNCERTAIN"
+        assert "visible_elements" not in review
         assert "segunda lectura no se completó" in review["message"]
 
     flat = client.post(url, files={"photo": ("flat.jpg", _jpeg(flat=True), "image/jpeg")})
