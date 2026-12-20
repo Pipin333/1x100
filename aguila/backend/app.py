@@ -761,8 +761,17 @@ def create_app(
     async def check_relevance(raw, inst, step, proto):
         if not visual_service.enabled:
             return {"verdict": "OFF", "message": "Modo manual, sin auditoría visual."}
-        if len(raw) > max_snapshot or not check_chat_photo(raw, proto.globals):
-            return {"verdict": "QUALITY", "message": "Repite la foto con buena luz y enfoque."}
+        if len(raw) > max_snapshot:
+            return {"verdict": "QUALITY", "message": "La foto supera el tamaño permitido. Repite la captura."}
+        try:
+            quality = evaluate_photo_quality(
+                raw, min_sharpness=proto.globals.min_sharpness_laplacian,
+                min_brightness=proto.globals.min_brightness, max_brightness=proto.globals.max_brightness,
+            )
+        except (ValueError, OSError):
+            return {"verdict": "QUALITY", "message": "No se pudo leer la imagen. Repite la captura."}
+        if not quality.is_acceptable:
+            return {"verdict": "QUALITY", "message": " ".join(quality.issues)}
         review = await visual_service.audit_photo(
             raw, step, inst.room_code, (cfg.site_id, inst.session_id, inst.instance_id)
         )
@@ -772,7 +781,12 @@ def create_app(
             "UNCERTAIN": f"No se distingue «{step.title}». Foto conservada para revisión. Puedes repetirla.",
             "UNAVAILABLE": "No se pudo verificar la foto. Reintenta la sincronización.",
         }
-        return {**review, "message": messages[review["verdict"]]}
+        message = messages[review["verdict"]]
+        if review["verdict"] == "UNCERTAIN" and review.get("initial_verdict") == "MATCH" and not review.get("second_verdict"):
+            message = "El elemento se identificó, pero la segunda lectura no se completó. La foto se conserva para revisión."
+        elif step.step_code == "PUERTAS_VENTANAS_Y_PINTURA" and review["verdict"] == "WRONG_OBJECT":
+            message = "Encuadra una puerta, ventana o pared pintada, incluyendo un borde, marco o encuentro visible."
+        return {**review, "message": message}
 
     @app.post("/api/v1/sessions/{session_id}/controls/{instance_id}/photo-review")
     async def review_capture(session_id: str, instance_id: str, photo: UploadFile = File(...)):

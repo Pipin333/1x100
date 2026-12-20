@@ -14,6 +14,7 @@ export interface PhotoQualityMetrics {
 
 export interface ClientPhotoCheck {
   reviewPending?: boolean;
+  reviewMessage?: string;
   blob: Blob;
   previewUrl: string;
   sizeBytes: number;
