@@ -18,6 +18,9 @@ MANAGER_ROUTES = {
     "/api/v1/observations/{observation_id}/review",
     "/api/v1/observations/{observation_id}/close",
     "/api/v1/observations/{observation_id}/remediation/plan",
+    "/api/v1/observations/{observation_id}/remediation/options",
+    "/api/v1/observations/{observation_id}/normative-review",
+    "/api/v1/subcontractors/scorecard",
 }
 
 

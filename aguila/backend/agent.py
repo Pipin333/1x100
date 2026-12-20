@@ -72,10 +72,10 @@ class RemoteLlmReply(BaseModel):
     """Esquema mínimo para modelos 3B/4B: reduce latencia y evita drift de campos."""
 
     speech_reply: str = Field(
-        description="Respuesta hablada en español chileno, 1 a 2 frases útiles y directas para el inspector."
+        description="Respuesta hablada en español chileno, 1 a 2 frases útiles y directas para el inspector.", max_length=1000
     )
     action: AgentAction = "NONE"
-    note: str = ""
+    note: str = Field(default="", max_length=1000)
 
 
 class NormativeCitation(BaseModel):
@@ -186,6 +186,15 @@ def _safety_reply(text: str, cited_ids: set[str]) -> str | None:
     return " ".join(notices) or None
 
 
+def restricted_remote_reply(text: str) -> str | None:
+    safety = _safety_reply(text, set())
+    if safety:
+        return safety
+    if re.search(r"\b(?:f30[- ]?1|retencion(?:es)?|garantia tecnica|estado de pago)\b|\$|\bclp\b", _norm(text)):
+        return "Los antecedentes contractuales y financieros requieren revisión del encargado autorizado."
+    return None
+
+
 def _reconcile_remote_action(
     transcript: str,
     action: AgentAction,
@@ -261,6 +270,7 @@ def _apply_safety_guardrails(
     safe = _safety_reply(
         " ".join([response.transcript, response.speech_reply, *response.args.values()]), cited_ids
     )
+    safe = safe or restricted_remote_reply(" ".join([response.speech_reply, *response.args.values()]))
     updates: dict[str, Any] = {}
     notices: list[str] = []
     if safe:
@@ -546,7 +556,8 @@ class ConversationalAgentService:
                     files={"audio": (filename, audio_bytes, "audio/webm")},
                 )
             if res.is_success:
-                return str(res.json().get("text") or "").strip()
+                text = str(res.json().get("text") or "").strip()
+                return text if len(text) <= 4000 else ""
         except (httpx.HTTPError, ValueError):
             return ""
         return ""

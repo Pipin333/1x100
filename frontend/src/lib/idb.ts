@@ -113,7 +113,7 @@ export function isReviewState(state: QueuedOperation["sync_state"]): boolean {
 
 export function failureState(status: number | undefined, attempts: number, now = Date.now()): Pick<QueuedOperation, "sync_state" | "attempts" | "retry_at"> {
   if (status === 401) return {sync_state: "AUTH_REQUIRED", attempts};
-  if (status === 403 || status === 422) return {sync_state: "NEEDS_REVIEW", attempts};
+  if (status === 403 || status === 413 || status === 415 || status === 422) return {sync_state: "NEEDS_REVIEW", attempts};
   if (status === 409) return {sync_state: "CONFLICT", attempts};
   // A lost response or rate limit may be retried with the same op_id indefinitely.
   if (status === undefined || status === 429) return {sync_state: "RETRY_WAIT", attempts, retry_at: now + 5000};

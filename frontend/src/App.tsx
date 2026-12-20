@@ -376,6 +376,7 @@ export default function App({
   }
 
   async function loadScorecards() {
+    if (!identity.development && role !== "manager") return;
     if (!navigator.onLine) return;
     try {
       const r = await fetch("/api/v1/subcontractors/scorecard");
