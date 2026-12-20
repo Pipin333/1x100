@@ -1,6 +1,8 @@
 import { PlanImport } from "./PlanImport";
 import { VisualGuideCard } from "./VisualGuideCard";
 import { getVisualGuideForItem } from "../constants/visualGuides";
+import { TrackerStrip } from "./DesignPrimitives";
+import { buildSessionTracker } from "../lib/analyticsLayout";
 import { evaluateStep, measurementBlocker } from "../lib/normativeCheck";
 import { NormativeCheckPanel } from "./NormativeCheckPanel";
 import type { InspectionPlan } from "../lib/planRooms";
@@ -249,6 +251,14 @@ export function InspectorWorkspace({
       ? Math.round((session.metrics.evaluated_e / session.metrics.applicable_a) * 100)
       : 0
     : 0;
+
+  const sessionTrackerItems = useMemo(
+    () =>
+      session
+        ? buildSessionTracker(session.controls, activeCtrl?.instance_id)
+        : [],
+    [session, activeCtrl?.instance_id]
+  );
 
   const currentStepNumber =
     session && activeCtrl
@@ -854,6 +864,19 @@ export function InspectorWorkspace({
                 <div className="progress-track" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
                   <div className={`progress-fill ${progressPct === 100 ? "complete" : ""}`} style={{ width: `${progressPct}%` }} />
                 </div>
+                {sessionTrackerItems.length > 0 && (
+                  <div className="ag-session-tracker">
+                    <TrackerStrip
+                      items={sessionTrackerItems}
+                      ariaLabel="Controles del recorrido; toca un bloque para ir directo"
+                      onSelect={(id) => {
+                        setSecondaryAction(null);
+                        setShowNoteInput(false);
+                        onSelectControl(id);
+                      }}
+                    />
+                  </div>
+                )}
               </section>
 
               {session.session.status === "PAUSED" && (
@@ -941,42 +964,69 @@ export function InspectorWorkspace({
                       aria-label={`Control activo: ${activeCtrl.title}`}
                     >
                       <div className="task-capture-section">
-                      <div className="task-meta-row">
-                        <span className="task-meta-mono">
-                          {(activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)).toUpperCase()} · {String(currentStepNumber).padStart(2, "0")}/{String(session.metrics.applicable_a).padStart(2, "0")}
-                        </span>
-                        <span
-                          className={`badge ${
-                            activeCtrl.severity === "CRITICAL" ? "danger" : "warn"
-                          }`}
-                        >
-                          {formatSeverity(activeCtrl.severity)}
-                        </span>
-                      </div>
-
-                      <div className="task-title-row">
-                        <h2 className="task-title">{activeCtrl.title}</h2>
-                        <button
-                          type="button"
-                          className="btn-speak"
-                          onClick={() => onSpeakPrompt(activeCtrl.voice_prompt)}
-                        >
-                          <Volume2 size={16} />
-                          Escuchar
-                        </button>
-                      </div>
-
-                      <p className="task-prompt">{activeCtrl.voice_prompt}</p>
-
-                      {activeCtrl.tolerance_ref && (
-                        <div className="tolerance-box">
-                          <strong>Referencia CDT:</strong> {activeCtrl.tolerance_ref}
+                      <div className="ag-task-header-block">
+                        <div className="task-meta-row">
+                          <span className="task-meta-mono">
+                            {(activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)).toUpperCase()} · {String(currentStepNumber).padStart(2, "0")}/{String(session.metrics.applicable_a).padStart(2, "0")}
+                          </span>
+                          <div className="row-gap">
+                            <span className="task-cat-badge">
+                              {renderCategoryIcon(catMeta.category)}
+                              {catMeta.label}
+                            </span>
+                            <span
+                              className={`badge ${
+                                activeCtrl.severity === "CRITICAL" ? "danger" : "warn"
+                              }`}
+                            >
+                              {formatSeverity(activeCtrl.severity)}
+                            </span>
+                          </div>
                         </div>
-                      )}
+
+                        <div className="task-title-row">
+                          <h2 className="task-title">{activeCtrl.title}</h2>
+                          <button
+                            type="button"
+                            className="btn-speak"
+                            onClick={() => onSpeakPrompt(activeCtrl.voice_prompt)}
+                          >
+                            <Volume2 size={16} />
+                            Escuchar
+                          </button>
+                        </div>
+
+                        <p className="task-prompt">{activeCtrl.voice_prompt}</p>
+
+                        {activeCtrl.tolerance_ref && (
+                          <div className="tolerance-box">
+                            <strong>Referencia CDT:</strong> {activeCtrl.tolerance_ref}
+                          </div>
+                        )}
+                      </div>
 
                       {defs.length > 0 && (
-                        <details className="norm-optional">
-                          <summary>{blocker ? "Revisar medidas pendientes" : "Revisar criterios y medidas"}</summary>
+                        <details className="norm-optional ag-norm-disclosure">
+                          <summary className="ag-norm-summary">
+                            <span>
+                              {blocker ? "Verificación normativa y tramos" : "Criterios normativos y tramos"}
+                            </span>
+                            <span
+                              className={`badge ${
+                                blocker
+                                  ? "warn"
+                                  : defs.some((d) => d.measures.length > 0)
+                                    ? "ok"
+                                    : "neutral"
+                              }`}
+                            >
+                              {blocker
+                                ? "Por completar"
+                                : defs.some((d) => d.measures.length > 0)
+                                  ? "Listo"
+                                  : "Referencia"}
+                            </span>
+                          </summary>
                           <NormativeCheckPanel
                             defs={defs}
                             inputs={normativeInputs}
@@ -985,6 +1035,18 @@ export function InspectorWorkspace({
                           />
                         </details>
                       )}
+
+                      <div className="ag-task-surface">
+                        <div className="ag-surface-head">
+                          <strong>Evidencia requerida</strong>
+                          <span className={`badge ${allRequiredDone && !hasRejectedPhoto && !pendingEvidence ? "ok" : "warn"}`}>
+                            {allRequiredDone && !hasRejectedPhoto && !pendingEvidence
+                              ? "Lista"
+                              : pendingEvidence
+                                ? "En revisión"
+                                : "Pendiente"}
+                          </span>
+                        </div>
 
                       <div
                         className="evidence-checklist"
@@ -1152,12 +1214,13 @@ export function InspectorWorkspace({
                           )}
                         </div>
                       </div>
+                      </div>
 
                       </div>
                       {visualGuide && <VisualGuideCard key={visualGuide.id} guide={visualGuide} />}
 
                       <div className="task-decision-section">
-                      <div>
+                      <div className="ag-task-surface">
                         <span className="quick-chips-label">
                           Notas rápidas (un toque, sin teclado)
                         </span>
@@ -1522,6 +1585,7 @@ export function InspectorWorkspace({
                         )}
                       </div>
 
+                      <div className="ag-decision-dock">
                       {!canMarkOk && okHint && (
                         <p id="ok-hint" className="ok-hint" role="status" aria-live="polite">
                           {okHint}
@@ -1632,6 +1696,7 @@ export function InspectorWorkspace({
                           </div>
                         </div>
                       )}
+                      </div>
                       </div>
                     </section>
                   );
