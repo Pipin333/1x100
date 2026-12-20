@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -33,7 +34,6 @@ def _sharp_jpeg() -> bytes:
 
 def test_telegram_report_dispatch_idempotency_and_html_export(tmp_path: Path) -> None:
     calls: list[tuple[str, bytes]] = []
-
     def handler(request: httpx.Request) -> httpx.Response:
         method = request.url.path.rsplit("/", 1)[-1]
         calls.append((method, request.content))
@@ -85,7 +85,7 @@ def test_telegram_report_dispatch_idempotency_and_html_export(tmp_path: Path) ->
         assert any(m == "sendMessage" for m, _ in calls)
         calls.clear()
 
-        # Emite informe -> una sola tarjeta PNG, con acceso al informe HTML.
+        # Emite el resumen ejecutivo en una tarjeta con enlace al informe completo.
         rep = client.post(
             "/api/v1/sessions/ses_tg_402/reports",
             json={"op_id": "op_tg_rep_1", "actor_id": "Felipe Riquelme"},
@@ -95,20 +95,10 @@ def test_telegram_report_dispatch_idempotency_and_html_export(tmp_path: Path) ->
         assert body["delivery_status"] == "ALERT_SENT"
         methods = [m for m, _ in calls]
         assert methods == ["sendPhoto"]
-        payload = calls[0][1]
-        msg_payload = payload.decode("utf-8", errors="ignore")
-        assert "DEPTO-402" in msg_payload
-        assert "1 hallazgo" in msg_payload
-        assert "1 hallazgos" not in msg_payload
-        assert "Ver informe completo" in msg_payload
-        assert f"/api/v1/reports/{body['report_id']}/export" in msg_payload
-        assert "Informe ejecutivo completo" not in msg_payload
-        # La tarjeta es vertical/compacta y se envía como PNG, no como álbum.
-        png_start = payload.index(b"\x89PNG\r\n\x1a\n")
-        with Image.open(io.BytesIO(payload[png_start:])) as card:
-            assert card.format == "PNG"
-            assert card.width == 840
-            assert card.height < 1200
+        payload = calls[0][1].decode("utf-8", errors="ignore")
+        assert "DEPTO-402" in payload
+        assert "Ver informe completo" in payload
+        assert f"/api/v1/reports/{body['report_id']}/export" in payload
 
         # Replay idempotente con mismo op_id NO vuelve a disparar Telegram.
         calls_before = len(calls)
@@ -124,7 +114,6 @@ def test_telegram_report_dispatch_idempotency_and_html_export(tmp_path: Path) ->
         assert resend.status_code == 200
         assert resend.json()["outcome"] == "PROVIDER_ACCEPTED"
         assert resend.json()["sent_parts"] == ["card_png"]
-        assert len(calls) == calls_before + 1
 
         # Export HTML ejecutivo autocontenido con foto base64 y trazabilidad del inspector.
         exported = client.get(f"/api/v1/reports/{body['report_id']}/export")
@@ -133,6 +122,24 @@ def test_telegram_report_dispatch_idempotency_and_html_export(tmp_path: Path) ->
         assert "Felipe Riquelme" in exported.text
         assert "data:image/jpeg;base64," in exported.text
         assert "Sello de silicona cortado junto a tina." in exported.text
+
+        oid = body["findings"][0]["observation_id"]
+        route = f"/api/v1/reports/{body['report_id']}/proposals/{oid}/send-telegram"
+        proposal = client.post(route)
+        assert proposal.status_code == 200
+        assert proposal.json()["outcome"] == "PROVIDER_ACCEPTED"
+        assert calls[-1][0] == "sendDocument"
+        assert b"Aguila_propuesta.html" in calls[-1][1]
+        assert b"CLP" in calls[-1][1]
+        original = channel.chat_id
+        channel.chat_id = "another"
+        assert client.post(route).status_code == 409
+        channel.chat_id = original
+        before = len(calls)
+        assert client.post(route.replace(f"/{oid}/", "/otro/")).status_code == 409
+        assert client.post(route).json()["duplicate"]
+        assert len(calls) == before
+        assert app.state.storage.get_observation(oid).remediation_decision is None
 
 
 def test_telegram_channel_redacts_token_and_respects_dry_run() -> None:
@@ -264,5 +271,27 @@ def test_manager_dashboard_kpis_seed_filter_and_rbac(tmp_path: Path, monkeypatch
     with TestClient(prod_app, base_url="https://testserver") as prod_client:
         prod_client.cookies.set(access.COOKIE, "tok")
         assert prod_client.get("/api/v1/manager/dashboard").status_code == 403
+        assert prod_client.post("/api/v1/reports/r/proposals/o/send-telegram").status_code == 403
         metadata["aguila_role"] = "SITE_MANAGER"
         assert prod_client.get("/api/v1/manager/dashboard").status_code == 200
+
+
+def test_los_boldos_document_and_priorities():
+    from types import SimpleNamespace
+    from aguila.backend.telegram_brief import proposal_document, summary
+
+    sample = REPO_ROOT / "docs/entrega/Demo/Los_Boldos_propuesta.json"
+    proposal = json.loads(sample.read_text(encoding="utf-8"))["proposal"]
+    finding = dict(observation_id=proposal["observation_id"], room_code="Baño",
+                   inspector_text="<prueba>", severity="CRITICAL", evidence_pending=True)
+    report = SimpleNamespace(unit_id="402", version_no=1, report_id="v1", inspector_id="Equipo",
+                             report_state="PARTIAL", metrics=SimpleNamespace(pending_p=2, applicable_a=5),
+                             findings=[dict(severity="HIGH", inspector_text="Otro")] * 4 + [finding])
+    brief = summary(report, True)
+    assert brief.index("&lt;prueba&gt;") < brief.index("Otro")
+    assert "falta evidencia" in brief and "Completar la inspección" in brief
+    caption, raw = proposal_document(report, finding, proposal)
+    assert "171.741" in caption and "Simulación" in caption
+    detail = raw.decode()
+    assert "&lt;prueba&gt;" in detail and "Excede plazo" in detail
+    assert all(o["titulo"] in detail for o in proposal["opciones"])

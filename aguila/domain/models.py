@@ -57,6 +57,7 @@ ActorRole = Literal[
     "QUALITY_LEAD",
     "SITE_MANAGER",
     "PROCUREMENT",
+    "ADMIN",
 ]
 UnitHandoverStatus = Literal["READY_FOR_HANDOVER", "BLOCKED_FOR_HANDOVER"]
 CertaintyLevel = Literal["BAJA", "MEDIA", "ALTA"]
@@ -79,6 +80,12 @@ DeliveryStatus = Literal[
     "DELIVERY_UNCERTAIN",
     "EXPIRED_OFFLINE",
     "LOCAL_ONLY",
+]
+VisualValidationStatus = Literal[
+    "pending_sync",
+    "aligned",
+    "rejected_evidence",
+    "pending_visual_verification",
 ]
 
 
@@ -285,6 +292,8 @@ class ObservationRecord(BaseModel):
     normative_review: dict[str, object] | None = None
     # Plan de solución elegido por una persona (ver aguila/domain/remediation.py).
     remediation_decision: dict[str, Any] | None = None
+    visual_validation_status: VisualValidationStatus | None = None
+    requires_recapture: bool = False
 
 
 class ControlInstance(BaseModel):
@@ -320,6 +329,9 @@ class ControlInstance(BaseModel):
     normative_checks: list[dict[str, object]] = Field(default_factory=list)
     # Último golpe comparado con la referencia y la decisión del inspector.
     acoustic_check: dict[str, object] | None = None
+    visual_validation_status: VisualValidationStatus | None = None
+    requires_recapture: bool = False
+    visual_rejection: dict[str, object] | None = None
     updated_at: str
 
 
@@ -424,6 +436,8 @@ class InspectionReportVersion(BaseModel):
     # Golpe por control: sugerencia comparada con la referencia y decisión del inspector.
     acoustic_exam: list[dict[str, object]] = Field(default_factory=list)
     acoustic_notice: str | None = None
+    telegram_destination: str | None = None
+    proposal_deliveries: dict[str, str] = Field(default_factory=dict)
     organization: ReportOrganization | None = None
     render_snapshot: ReportRenderSnapshot | None = None
 

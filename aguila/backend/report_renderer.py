@@ -11,8 +11,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
+from aguila.backend.telegram_brief import summary
 from aguila.domain.evidence import EvidenceVault
 from aguila.domain.models import (
     ContractsConfig,
@@ -56,12 +57,16 @@ LOCAL_COMP_LABELS = {
 
 
 @dataclass(frozen=True)
-class RenderedReportCard:
-    """Una tarjeta PNG y su pie de imagen para Telegram."""
+class RenderedReportBundle:
+    """Paquete completo listo para vista web, descarga HTML y despacho Telegram."""
 
     report_id: str
     card_png: bytes
     short_caption_html: str
+    summary_html: str
+    html_filename: str
+    html_bytes: bytes
+    photo_attachments: list[tuple[str, bytes, str]]
 
 
 def _santiago_tz():
@@ -167,46 +172,6 @@ def _draw_pill(
     return w
 
 
-def _fit_text(
-    draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont | ImageFont.FreeTypeFont, width: int,
-) -> str:
-    value = " ".join(str(text).split())
-    if draw.textlength(value, font=font) <= width:
-        return value
-    value = value[:300]
-    while value and draw.textlength(value.rstrip() + "…", font=font) > width:
-        value = value[:-1]
-    return value.rstrip() + "…"
-
-
-def _ordered_observations(report: InspectionReportVersion, observations: list[ObservationRecord]) -> list[ObservationRecord]:
-    rank = {
-        item: index for index, item in enumerate(
-            report.organization.ordered_observation_ids if report.organization else []
-        )
-    }
-    return sorted(observations, key=lambda obs: (
-        obs.status == "VERIFIED_CLOSED",
-        obs.severity != "CRITICAL",
-        rank.get(obs.observation_id, len(rank)),
-        obs.created_at,
-    ))
-
-
-def _evidence_thumbnail(vault: EvidenceVault | None, obs: ObservationRecord) -> Image.Image | None:
-    raw = _load_evidence_jpeg(vault, obs.evidence_before_url) or _load_evidence_jpeg(vault, obs.evidence_after_url)
-    if not raw:
-        return None
-    try:
-        with Image.open(io.BytesIO(raw), formats=["JPEG"]) as source:
-            if source.width * source.height > 20_000_000:
-                return None
-            thumbnail = ImageOps.contain(source.convert("RGB"), (96, 84))
-            return thumbnail
-    except (OSError, ValueError, Image.DecompressionBombError):
-        return None
-
-
 def render_report_card_png(
     *,
     report: InspectionReportVersion,
@@ -214,133 +179,170 @@ def render_report_card_png(
     protocols: InspectionProtocolsConfig | None,
     observations: list[ObservationRecord],
     handover_status: UnitHandoverStatus,
-    vault: EvidenceVault | None = None,
 ) -> bytes:
-    """Tarjeta única vertical para leer desde el chat en un celular."""
-    width, margin = 840, 30
-    right = width - margin
-    observations = _ordered_observations(report, observations)
-    top_findings = observations[:2]
-    pending = _ordered_omissions(report)
-    top_pending = pending[:2]
-    more_findings = len(observations) - len(top_findings)
-    more_pending = len(pending) - len(top_pending)
-    findings_height = len(top_findings) * 116 if top_findings else 56
-    if more_findings:
-        findings_height += 28
-    pending_height = 42 + len(top_pending) * 54 + (28 if more_pending else 0) if top_pending else 0
-    height = 518 + 42 + findings_height + pending_height + 62
-
-    img = Image.new("RGB", (width, height), "#F3F1EB")
+    """Genera tarjeta visual minimalista tipo dashboard ejecutivo (1200x780 PNG)."""
+    w, h = 1200, 780
+    img = Image.new("RGB", (w, h), "#F3F1EB")
     draw = ImageDraw.Draw(img)
-    ink, muted, line = "#18262E", "#53616A", "#DEDAD1"
-    red, amber, green = "#A62A2A", "#95510D", "#236C43"
-    font_brand = _load_font(22, bold=True)
-    font_title = _load_font(44, bold=True)
-    font_value = _load_font(41, bold=True)
-    font_label = _load_font(22, bold=True)
-    font_body = _load_font(21)
-    font_small = _load_font(18)
 
-    draw.rounded_rectangle([12, 12, width - 12, height - 12], radius=20, fill="#FFFFFF", outline=line, width=2)
-    draw.rounded_rectangle([12, 12, width - 12, 183], radius=20, fill=ink)
-    draw.rectangle([12, 160, width - 12, 183], fill=ink)
-    draw.text((margin, 29), "ÁGUILA · INSPECCIÓN", font=font_brand, fill="#F6F5F0")
-    version = f"v{report.version_no} · {'COMPLETA' if report.report_state == 'COMPLETE' else 'PARCIAL'}"
-    version_width = int(draw.textlength(version, font=font_small)) + 28
-    _draw_pill(draw, (right - version_width, 24), version, "#F0E4CF", "#533A20", font_small)
-    draw.text((margin, 61), _fit_text(draw, report.unit_id, font_title, right - margin), font=font_title, fill="#FFFFFF")
-    draw.text((margin, 116), _fit_text(draw, site_name, font_body, right - margin), font=font_body, fill="#DEDAD1")
-    meta = f"{_truncate(report.inspector_id, 38)} · {format_clt_datetime(report.created_at)}"
-    draw.text((margin, 148), _fit_text(draw, meta, font_small, right - margin), font=font_small, fill="#DEDAD1")
+    f_eyebrow = _load_font(15, bold=True)
+    f_label = _load_font(14, bold=True)
+    f_body = _load_font(18, bold=False)
+    f_body_bold = _load_font(18, bold=True)
+    f_unit = _load_font(44, bold=True)
+    f_kpi = _load_font(38, bold=True)
+    f_small = _load_font(15, bold=False)
+    f_pill = _load_font(14, bold=True)
+
+    # Tarjeta principal blanca con borde fino de precisión
+    card_x0, card_y0, card_x1, card_y1 = 28, 24, w - 28, h - 24
+    draw.rounded_rectangle(
+        [card_x0, card_y0, card_x1, card_y1],
+        radius=20,
+        fill="#FFFFFF",
+        outline="#D5D0C5",
+        width=2,
+    )
+    # Barra superior sutil de identidad pizarra
+    draw.rounded_rectangle([card_x0, card_y0, card_x1, card_y0 + 10], radius=6, fill="#1C262E")
+
+    pad_x = card_x0 + 38
+    right_x = card_x1 - 38
+
+    # Fila 1: Marca técnica + estado versión
+    draw.text((pad_x, card_y0 + 30), "ÁGUILA · REPORTE EJECUTIVO DE INSPECCIÓN", fill="#4B5563", font=f_eyebrow)
+    ver_label = f"INFORME v{report.version_no} · {'COMPLETO' if report.report_state == 'COMPLETE' else 'PARCIAL'}"
+    ver_bg = "#DCFCE7" if report.report_state == "COMPLETE" else "#FEF3C7"
+    ver_fg = "#15803D" if report.report_state == "COMPLETE" else "#A16207"
+    ver_w = draw.textbbox((0, 0), ver_label, font=f_pill)[2] + 28
+    _draw_pill(draw, (right_x - ver_w, card_y0 + 24), ver_label, ver_bg, ver_fg, f_pill)
+
+    # Fila 2: Obra + Unidad + Semáforo entrega
+    draw.text((pad_x, card_y0 + 68), _truncate(site_name, 70), fill="#4B5563", font=f_body)
+    draw.text((pad_x, card_y0 + 92), report.unit_id, fill="#11181E", font=f_unit)
 
     is_blocked = handover_status == "BLOCKED_FOR_HANDOVER"
-    if is_blocked:
-        status, status_bg, status_fg = "ENTREGA BLOQUEADA · REVISIÓN HUMANA", "#FBE4E1", red
-    elif report.report_state == "PARTIAL":
-        status, status_bg, status_fg = "VISITA PARCIAL · REVISIÓN PENDIENTE", "#FBF0D9", amber
-    else:
-        status, status_bg, status_fg = "SIN BLOQUEOS CRÍTICOS · REVISAR", "#E4F1E7", green
-    draw.rounded_rectangle([margin, 198, right, 244], radius=10, fill=status_bg)
-    draw.text((margin + 14, 207), _fit_text(draw, status, font_label, right - margin - 28), font=font_label, fill=status_fg)
+    status_text = "BLOQUEADA PARA ENTREGA" if is_blocked else "SIN BLOQUEOS CRÍTICOS"
+    status_bg = "#FEE2E2" if is_blocked else "#DCFCE7"
+    status_fg = "#B91C1C" if is_blocked else "#15803D"
+    status_border = "#FCA5A5" if is_blocked else "#86EFAC"
+    st_w = draw.textbbox((0, 0), status_text, font=f_pill)[2] + 28
+    _draw_pill(draw, (right_x - st_w, card_y0 + 102), status_text, status_bg, status_fg, f_pill, border=status_border)
 
+    # Línea divisoria
+    draw.line([pad_x, card_y0 + 162, right_x, card_y0 + 162], fill="#E5E1D8", width=1)
+
+    # Fila 3: Trazabilidad del inspector que revisó (3 columnas)
+    meta_y = card_y0 + 180
+    col_w = (right_x - pad_x) // 3
+    scope_desc = (
+        f"{_truncate(report.plan.filename, 24)} · Rev. {report.plan.revision}"
+        if report.plan
+        else f"{len(report.room_codes)} recinto(s) · Proto v{report.protocol_version}"
+    )
+    meta_cols = [
+        ("INSPECTOR QUE REVISÓ", _truncate(report.inspector_id, 28)),
+        ("EMISIÓN DEL INFORME", format_clt_datetime(report.created_at)),
+        ("ALCANCE AUDITADO", scope_desc),
+    ]
+    for idx, (lbl, val) in enumerate(meta_cols):
+        cx = pad_x + idx * col_w
+        draw.text((cx, meta_y), lbl, fill="#6B7280", font=f_label)
+        draw.text((cx, meta_y + 22), val, fill="#11181E", font=f_body_bold)
+
+    # Fila 4: 3 KPIs minimalistas con barra de progreso
+    kpi_y0 = card_y0 + 250
+    kpi_h = 132
+    gap = 18
+    box_w = ((right_x - pad_x) - 2 * gap) // 3
     m = report.metrics
-    crit_open = sum(o.severity == "CRITICAL" and o.status != "VERIFIED_CLOSED" for o in observations)
-    critical_detail = "1 crítico abierto" if crit_open == 1 else f"{crit_open} críticos abiertos"
-    conformant = f"{m.conformant_c} / {m.evaluated_e}" if m.evaluated_e else "—"
-    compliance = f"Cumplimiento {m.compliance_label}" if m.evaluated_e else "Sin base de cálculo"
+    crit_open = sum(1 for o in observations if o.severity == "CRITICAL" and o.status != "VERIFIED_CLOSED")
+
     kpis = [
-        ("CONTROLES EVALUADOS", f"{m.evaluated_e} / {m.applicable_a}", f"Completitud {m.completeness_label}", ink),
-        ("CONFORMES", conformant, compliance, green if m.evaluated_e else muted),
-        ("HALLAZGOS REGISTRADOS", str(len(observations)), critical_detail, red if crit_open else amber),
-        ("CONTROLES PENDIENTES", str(m.pending_p), f"{m.not_applicable_na} no aplican", amber if m.pending_p else ink),
+        (
+            "COMPLETITUD DE VISITA",
+            m.completeness_label,
+            f"{m.evaluated_e} de {m.applicable_a} controles evaluados",
+            (m.completeness_pct or 0.0) / 100.0,
+            "#1C262E",
+        ),
+        (
+            "CUMPLIMIENTO CChC",
+            m.compliance_label,
+            f"{m.conformant_c} conformes · {m.not_applicable_na} no aplica",
+            (m.compliance_pct or 0.0) / 100.0,
+            "#15803D" if (m.compliance_pct or 0.0) >= 85.0 else "#B45309",
+        ),
+        (
+            "HALLAZGOS Y PENDIENTES",
+            f"{m.observed_o} obs.",
+            f"{crit_open} críticos abiertos · {m.pending_p} pendientes",
+            min(1.0, (m.observed_o / max(1, m.applicable_a))),
+            "#B91C1C" if crit_open > 0 else ("#B45309" if m.observed_o > 0 else "#15803D"),
+        ),
     ]
-    gap = 12
-    tile_width = (right - margin - gap) // 2
-    for index, (label, value, detail, color) in enumerate(kpis):
-        x = margin + (index % 2) * (tile_width + gap)
-        y = 257 + (index // 2) * 105
-        draw.rounded_rectangle([x, y, x + tile_width, y + 94], radius=12, fill="#F8F7F4", outline=line)
-        draw.text((x + 13, y + 9), _fit_text(draw, label, font_small, tile_width - 26), font=font_small, fill=muted)
-        draw.text((x + 13, y + 24), value, font=font_value, fill=color)
-        draw.text((x + 13, y + 70), _fit_text(draw, detail, font_small, tile_width - 26), font=font_small, fill=muted)
+    for idx, (title, val, sub, ratio, bar_color) in enumerate(kpis):
+        bx0 = pad_x + idx * (box_w + gap)
+        bx1 = bx0 + box_w
+        draw.rounded_rectangle([bx0, kpi_y0, bx1, kpi_y0 + kpi_h], radius=14, fill="#F8F7F4", outline="#E5E1D8", width=1)
+        draw.text((bx0 + 18, kpi_y0 + 14), title, fill="#6B7280", font=f_label)
+        draw.text((bx0 + 18, kpi_y0 + 38), val, fill="#11181E", font=f_kpi)
+        draw.text((bx0 + 18, kpi_y0 + 86), sub, fill="#4B5563", font=f_small)
+        bar_y = kpi_y0 + 114
+        bar_w = box_w - 36
+        draw.rounded_rectangle([bx0 + 18, bar_y, bx0 + 18 + bar_w, bar_y + 6], radius=3, fill="#E5E1D8")
+        fill_w = max(6 if ratio > 0 else 0, int(bar_w * max(0.0, min(1.0, ratio))))
+        if fill_w > 0:
+            draw.rounded_rectangle([bx0 + 18, bar_y, bx0 + 18 + fill_w, bar_y + 6], radius=3, fill=bar_color)
 
-    rooms = [room.label for room in report.plan.rooms] if report.plan else [
-        _room_name(code, None, protocols) for code in report.room_codes
-    ]
-    scope = f"Recintos ({len(rooms)}): {', '.join(rooms)}"
-    draw.text((margin, 472), _fit_text(draw, scope, font_body, right - margin), font=font_body, fill=muted)
-    draw.line((margin, 504, right, 504), fill=line, width=2)
+    # Fila 5: Hallazgos principales (máximo 3 filas limpias)
+    list_y = kpi_y0 + kpi_h + 26
+    draw.text((pad_x, list_y), f"DETALLE DE HALLAZGOS ({len(observations)})", fill="#4B5563", font=f_label)
+    row_y = list_y + 28
+    if not observations:
+        draw.rounded_rectangle([pad_x, row_y, right_x, row_y + 76], radius=12, fill="#F0FDF4", outline="#BBF7D0", width=1)
+        draw.text((pad_x + 20, row_y + 25), "Sin hallazgos observados en los controles evaluados de esta visita.", fill="#166534", font=f_body_bold)
+    else:
+        ordered = (observations if report.organization else sorted(
+            observations, key=lambda o: (o.severity != "CRITICAL", o.created_at)
+        ))[:3]
+        for idx, obs in enumerate(ordered):
+            ry0 = row_y + idx * 74
+            ry1 = ry0 + 64
+            draw.rounded_rectangle([pad_x, ry0, right_x, ry1], radius=10, fill="#FFFFFF", outline="#E5E1D8", width=1)
+            dot_col = "#B91C1C" if obs.severity == "CRITICAL" else "#B45309"
+            draw.ellipse([pad_x + 14, ry0 + 25, pad_x + 26, ry0 + 37], fill=dot_col)
+            r_name = _room_name(obs.room_code, obs.room_label, protocols)
+            s_title = _step_title(obs.step_code, obs.room_code, protocols)
+            head_txt = _truncate(f"{r_name} · {s_title}", 58)
+            note_txt = _truncate(obs.inspector_note or obs.summary, 74)
+            draw.text((pad_x + 38, ry0 + 10), head_txt, fill="#11181E", font=f_body_bold)
+            draw.text((pad_x + 38, ry0 + 35), note_txt, fill="#4B5563", font=f_small)
+            tag = (
+                f"{obs.contract_code} · SLA {obs.sla_hours}h"
+                if obs.contract_match_verified and obs.contract_code
+                else ("CRÍTICO" if obs.severity == "CRITICAL" else "ALTO")
+            )
+            tag_bg = "#FEE2E2" if obs.severity == "CRITICAL" else "#FEF3C7"
+            tag_fg = "#B91C1C" if obs.severity == "CRITICAL" else "#A16207"
+            tag_w = draw.textbbox((0, 0), tag, font=f_pill)[2] + 28
+            _draw_pill(draw, (right_x - tag_w - 12, ry0 + 17), tag, tag_bg, tag_fg, f_pill)
+        if len(observations) > 3:
+            draw.text(
+                (pad_x, row_y + 3 * 74 - 2),
+                f"+ {len(observations) - 3} hallazgo(s) adicional(es) en el informe HTML adjunto.",
+                fill="#6B7280",
+                font=f_small,
+            )
 
-    y = 518
-    draw.text((margin, y), f"Hallazgos prioritarios · {len(observations)}", font=font_label, fill=ink)
-    y += 42
-    if not top_findings:
-        draw.text((margin, y + 10), "Sin hallazgos registrados en esta visita.", font=font_body, fill=muted)
-        y += 56
-    for obs in top_findings:
-        color = red if obs.severity == "CRITICAL" else amber
-        label = "CRÍTICO" if obs.severity == "CRITICAL" else "ALTO"
-        if obs.status == "VERIFIED_CLOSED":
-            label, color = "CERRADO", green
-        flag = " · Evidencia por revisar" if obs.evidence_pending else ""
-        draw.rounded_rectangle([margin, y, right, y + 104], radius=12, outline=line, fill="#FFFFFF")
-        draw.rectangle([margin, y + 10, margin + 5, y + 94], fill=color)
-        thumb = _evidence_thumbnail(vault, obs)
-        text_right = right - 120 if thumb else right - 14
-        text_width = text_right - (margin + 17)
-        draw.text((margin + 17, y + 9), _fit_text(draw, label + flag, font_small, text_width), font=font_small, fill=color)
-        item = _room_name(obs.room_code, obs.room_label, protocols) + " · " + _step_title(obs.step_code, obs.room_code, protocols)
-        draw.text((margin + 17, y + 32), _fit_text(draw, item, font_label, text_width), font=font_label, fill=ink)
-        note = obs.inspector_note or obs.summary or "Revisar el control con el encargado."
-        draw.text((margin + 17, y + 65), _fit_text(draw, note, font_body, text_width), font=font_body, fill=muted)
-        if thumb:
-            tx = right - 108
-            draw.rounded_rectangle([tx, y + 9, right - 9, y + 95], radius=8, fill="#F3F1EB")
-            img.paste(thumb, (tx + (99 - thumb.width) // 2, y + 10 + (84 - thumb.height) // 2))
-        y += 116
-    if more_findings:
-        draw.text((margin, y), f"+ {more_findings} hallazgo(s) en el informe completo", font=font_small, fill=muted)
-        y += 28
+    # Footer: Limitación de alcance + validación humana
+    footer_y = card_y1 - 46
+    draw.line([pad_x, footer_y - 10, right_x, footer_y - 10], fill="#E5E1D8", width=1)
+    draw.text((pad_x, footer_y), _truncate(report.scope_limitation_note, 96), fill="#6B7280", font=f_small)
+    sign_txt = "Cierre exclusivo por Encargado de Obra"
+    sign_w = draw.textbbox((0, 0), sign_txt, font=f_small)[2]
+    draw.text((right_x - sign_w, footer_y), sign_txt, fill="#24473B", font=f_small)
 
-    if top_pending:
-        draw.text((margin, y), "Pendientes clave", font=font_label, fill=ink)
-        y += 42
-        for item in top_pending:
-            room = _room_name(str(item.get("room_code", "")), str(item.get("room_label") or "") or None, protocols)
-            title = str(item.get("title") or item.get("step_code") or "Control")
-            draw.text((margin, y), _fit_text(draw, f"• {room} · {title}", font_body, right - margin), font=font_body, fill=ink)
-            reason = str(item.get("reason") or "Pendiente de evaluación")
-            for code, label in (("PHOTO", "foto"), ("AUDIO_TAP", "prueba acústica"), ("PHYSICAL_CONFIRM", "confirmación física")):
-                reason = reason.replace(code, label)
-            draw.text((margin + 18, y + 25), _fit_text(draw, reason, font_small, right - margin - 18), font=font_small, fill=muted)
-            y += 54
-        if more_pending:
-            draw.text((margin, y), f"+ {more_pending} control(es) pendientes en Águila", font=font_small, fill=muted)
-            y += 28
-
-    draw.line((margin, y + 8, right, y + 8), fill=line, width=2)
-    draw.text((margin, y + 22), _fit_text(draw, "Informe completo en Águila · validación humana obligatoria", font_small, right - margin), font=font_small, fill=muted)
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
@@ -353,16 +355,38 @@ def _ordered_omissions(report: InspectionReportVersion) -> list[dict[str, object
     return sorted(report.omitted_controls, key=lambda item: rank.get(str(item.get("instance_id")), len(rank)))
 
 
-def _compact_caption(report: InspectionReportVersion, observations: list[ObservationRecord]) -> str:
-    m = report.metrics
-    unit = html.escape(_truncate(report.unit_id, 62))
-    state = "completa" if report.report_state == "COMPLETE" else "parcial"
-    findings_label = "1 hallazgo" if len(observations) == 1 else f"{len(observations)} hallazgos"
-    return (
-        f"<b>Águila · {unit}</b> · v{report.version_no} ({state})\n"
-        f"{m.evaluated_e}/{m.applicable_a} evaluados · {findings_label} · {m.pending_p} pendientes\n"
-        "Detalle y evidencias en Águila."
+def render_telegram_messages(
+    *,
+    report: InspectionReportVersion,
+    site_name: str,
+    protocols: InspectionProtocolsConfig | None,
+    observations: list[ObservationRecord],
+    handover_status: UnitHandoverStatus,
+) -> tuple[str, str]:
+    """Construye caption corto (<1024) para la tarjeta PNG y resumen técnico HTML (<4096)."""
+    esc = html.escape
+    state_txt = "COMPLETO" if report.report_state == "COMPLETE" else "PARCIAL"
+    handover_txt = (
+        "BLOQUEADA PARA ENTREGA"
+        if handover_status == "BLOCKED_FOR_HANDOVER"
+        else "SIN BLOQUEOS CRÍTICOS"
     )
+    clt_str = format_clt_datetime(report.created_at)
+    m = report.metrics
+
+    caption = (
+        f"<b>ÁGUILA · INFORME {esc(state_txt)} (v{report.version_no})</b>\n"
+        f"<b>{esc(report.unit_id)}</b> · {esc(site_name)}\n"
+        f"Estado: <b>{esc(handover_txt)}</b>\n"
+        f"Inspector: <b>{esc(report.inspector_id)}</b> · {esc(clt_str)}\n"
+        f"Completitud: <b>{esc(m.completeness_label)}</b> ({m.evaluated_e}/{m.applicable_a}) · "
+        f"Cumplimiento: <b>{esc(m.compliance_label)}</b> ({m.conformant_c}/{m.evaluated_e})\n"
+        f"Hallazgos: <b>{m.observed_o}</b> · Pendientes: <b>{m.pending_p}</b>"
+    )
+    if len(caption) > 1000:
+        caption = caption[:997] + "…"
+
+    return caption, summary(report, handover_status == "BLOCKED_FOR_HANDOVER")
 
 
 def render_executive_html_report(
@@ -379,7 +403,6 @@ def render_executive_html_report(
     """Genera informe HTML autocontenido minimalista (imprimible a PDF A4/Carta)."""
     esc = html.escape
     del contracts  # El cruce contractual verificado ya viene en ObservationRecord.
-    observations = _ordered_observations(report, observations)
     clt_str = format_clt_datetime(report.created_at)
     m = report.metrics
     is_blocked = handover_status == "BLOCKED_FOR_HANDOVER"
@@ -769,26 +792,68 @@ def render_executive_html_report(
     return html_doc.encode("utf-8")
 
 
-def report_html_filename(report: InspectionReportVersion) -> str:
-    safe_unit = re.sub(r"[^A-Za-z0-9_-]+", "_", report.unit_id)
-    return f"Informe_{safe_unit}_v{report.version_no}.html"
-
-
-def build_report_card(
+def build_report_bundle(
     *,
     report: InspectionReportVersion,
     site_name: str,
     protocols: InspectionProtocolsConfig | None,
+    contracts: ContractsConfig | None,
+    controls: list[ControlInstance],
     observations: list[ObservationRecord],
     handover_status: UnitHandoverStatus,
     vault: EvidenceVault | None = None,
-) -> RenderedReportCard:
-    """Renderiza solo la tarjeta que se enviará al chat."""
-    return RenderedReportCard(
+) -> RenderedReportBundle:
+    """Construye en un paso el PNG ejecutivo, mensajes Telegram, HTML y fotos adjuntas."""
+    if report.organization:
+        rank = {item: index for index, item in enumerate(report.organization.ordered_observation_ids)}
+        observations = sorted(observations, key=lambda obs: rank.get(obs.observation_id, len(rank)))
+    card_png = render_report_card_png(
+        report=report,
+        site_name=site_name,
+        protocols=protocols,
+        observations=observations,
+        handover_status=handover_status,
+    )
+    short_caption, summary_html = render_telegram_messages(
+        report=report,
+        site_name=site_name,
+        protocols=protocols,
+        observations=observations,
+        handover_status=handover_status,
+    )
+    html_bytes = render_executive_html_report(
+        report=report,
+        site_name=site_name,
+        protocols=protocols,
+        contracts=contracts,
+        controls=controls,
+        observations=observations,
+        handover_status=handover_status,
+        vault=vault,
+    )
+
+    photo_attachments: list[tuple[str, bytes, str]] = []
+    seen_urls: set[str] = set()
+    for obs in observations:
+        r_name = _room_name(obs.room_code, obs.room_label, protocols)
+        s_title = _step_title(obs.step_code, obs.room_code, protocols)
+        for label, url in (("Antes", obs.evidence_before_url), ("Después", obs.evidence_after_url)):
+            if not url or url in seen_urls or len(photo_attachments) >= 10:
+                continue
+            raw = _load_evidence_jpeg(vault, url)
+            if raw:
+                seen_urls.add(url)
+                fname = f"{obs.observation_id}_{label.lower()}.jpg"
+                cap = _truncate(f"{report.unit_id} · {r_name} · {s_title} ({label})", 190)
+                photo_attachments.append((fname, raw, cap))
+
+    safe_unit = re.sub(r"[^A-Za-z0-9_-]+", "_", report.unit_id)
+    return RenderedReportBundle(
         report_id=report.report_id,
-        card_png=render_report_card_png(
-            report=report, site_name=site_name, protocols=protocols,
-            observations=observations, handover_status=handover_status, vault=vault,
-        ),
-        short_caption_html=_compact_caption(report, observations),
+        card_png=card_png,
+        short_caption_html=short_caption,
+        summary_html=summary_html,
+        html_filename=f"Informe_{safe_unit}_v{report.version_no}.html",
+        html_bytes=html_bytes,
+        photo_attachments=photo_attachments,
     )

@@ -232,7 +232,7 @@ class AguilaV2Storage:
             )
 
     def _recompute_unit_status(self, conn: sqlite3.Connection | PostgresConnection, unit_id: str) -> None:
-        """Actualiza aptitud de entrega según observaciones críticas abiertas."""
+        """Actualiza aptitud de entrega según observaciones críticas abiertas o recaptura pendiente."""
         row = conn.execute(
             """
             SELECT COUNT(*) AS open_crit
@@ -242,7 +242,20 @@ class AguilaV2Storage:
             (unit_id,),
         ).fetchone()
         open_crit = int(row["open_crit"]) if row is not None else 0
-        handover = "BLOCKED_FOR_HANDOVER" if open_crit > 0 else "READY_FOR_HANDOVER"
+        ctrl_rows = conn.execute(
+            """
+            SELECT ci.payload_json
+            FROM control_instances ci
+            JOIN inspection_sessions s ON s.session_id = ci.session_id
+            WHERE s.unit_id = ? AND ci.is_applicable = 1
+            """,
+            (unit_id,),
+        ).fetchall()
+        recapture_block = any(
+            (ci.get("requires_recapture") or ci.get("visual_validation_status") == "rejected_evidence")
+            for ci in (json.loads(r["payload_json"]) for r in ctrl_rows)
+        )
+        handover = "BLOCKED_FOR_HANDOVER" if (open_crit > 0 or recapture_block) else "READY_FOR_HANDOVER"
         now_iso = datetime.now(timezone.utc).isoformat()
         conn.execute(
             """
@@ -541,6 +554,12 @@ class AguilaV2Storage:
                 "UPDATE inspection_sessions SET updated_at = ? WHERE session_id = ?",
                 (updated_instance.updated_at, updated_instance.session_id),
             )
+            ses_row = conn.execute(
+                "SELECT unit_id FROM inspection_sessions WHERE session_id = ?",
+                (updated_instance.session_id,),
+            ).fetchone()
+            if ses_row is not None:
+                self._recompute_unit_status(conn, ses_row["unit_id"])
         return updated_instance
 
     def record_evidence_blob(
@@ -678,24 +697,56 @@ class AguilaV2Storage:
         return InspectionReportVersion.model_validate_json(row["payload_json"]) if row else None
 
     def update_report_delivery(
-        self, report_id: str, delivery_status: DeliveryStatus
+        self, report_id: str, delivery_status: DeliveryStatus, destination: str | None = None
     ) -> InspectionReportVersion | None:
-        """Actualiza el estado de entrega de un informe versionado existente."""
+        """Actualiza el estado de entrega sin perder solicitudes concurrentes."""
         with self._connect() as conn:
+            if self._postgres is None:
+                conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT payload_json FROM inspection_reports WHERE report_id = ?",
+                "SELECT payload_json FROM inspection_reports WHERE report_id = ?"
+                + (" FOR UPDATE" if self._postgres else ""),
                 (report_id,),
             ).fetchone()
             if row is None:
                 return None
             updated = InspectionReportVersion.model_validate_json(row["payload_json"]).model_copy(
-                update={"delivery_status": delivery_status}
+                update={"delivery_status": delivery_status, "telegram_destination": destination}
             )
             conn.execute(
                 "UPDATE inspection_reports SET payload_json = ? WHERE report_id = ?",
                 (updated.model_dump_json(), report_id),
             )
             return updated
+
+    def proposal_delivery(
+        self, report_id: str, oid: str, destination: str, result: str | None = None
+    ) -> str:
+        """Reserva antes de enviar. Un corte deja la entrega pendiente de verificación."""
+        with self._connect() as conn:
+            if self._postgres is None:
+                conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT payload_json FROM inspection_reports WHERE report_id = ?"
+                + (" FOR UPDATE" if self._postgres else ""),
+                (report_id,),
+            ).fetchone()
+            if not row:
+                return "STALE"
+            report = InspectionReportVersion.model_validate_json(row["payload_json"])
+            key = destination + "/" + oid
+            if result is None:
+                if report.delivery_status != "ALERT_SENT" or report.telegram_destination != destination:
+                    return "STALE"
+                previous = report.proposal_deliveries.get(key)
+                if previous and previous not in ("FAILED", "OFFLINE_LOCAL"):
+                    return previous
+            report.proposal_deliveries[key] = result or "TIMEOUT_UNCERTAIN"
+            conn.execute(
+                "UPDATE inspection_reports SET payload_json = ? WHERE report_id = ?",
+                (report.model_dump_json(), report_id),
+            )
+            return result or "RESERVED"
 
     # --- Observaciones e inspecciones existentes ---
 
@@ -848,6 +899,7 @@ class AguilaV2Storage:
         evidence_after_url: str,
         closure_note: str,
         closed_at: str | None,
+        visual_validation_status: str | None = None,
     ) -> ObservationRecord | None:
         """Adjunta evidencia posterior sin cerrar automáticamente la observación."""
         with self._connect() as conn:
@@ -858,15 +910,16 @@ class AguilaV2Storage:
             if row is None:
                 return None
             rec = ObservationRecord.model_validate_json(row["payload_json"])
-            updated = rec.model_copy(
-                update={
-                    "status": new_status,
-                    "review_status": review_status,
-                    "evidence_after_url": evidence_after_url,
-                    "closure_note": closure_note,
-                    "closed_at": closed_at,
-                }
-            )
+            updates: dict[str, Any] = {
+                "status": new_status,
+                "review_status": review_status,
+                "evidence_after_url": evidence_after_url,
+                "closure_note": closure_note,
+                "closed_at": closed_at,
+            }
+            if visual_validation_status is not None:
+                updates["visual_validation_status"] = visual_validation_status
+            updated = rec.model_copy(update=updates)
             conn.execute(
                 """
                 UPDATE observations
@@ -878,6 +931,31 @@ class AguilaV2Storage:
             self._recompute_unit_status(conn, updated.unit_id)
             return updated
 
+    def resolve_observation_recapture(
+        self, session_id: str, instance_id: str, evidence_before_url: str
+    ) -> None:
+        """Desbloquea observaciones abiertas cuando el control recibe nueva foto alineada."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM observations WHERE status != 'VERIFIED_CLOSED'"
+            ).fetchall()
+            for r in rows:
+                rec = ObservationRecord.model_validate_json(r["payload_json"])
+                if rec.session_id == session_id and rec.instance_id == instance_id:
+                    updated = rec.model_copy(
+                        update={
+                            "evidence_before_url": evidence_before_url,
+                            "evidence_pending": False,
+                            "requires_recapture": False,
+                            "visual_validation_status": "aligned",
+                        }
+                    )
+                    conn.execute(
+                        "UPDATE observations SET payload_json = ? WHERE observation_id = ?",
+                        (updated.model_dump_json(), rec.observation_id),
+                    )
+                    self._recompute_unit_status(conn, rec.unit_id)
+
     def record_human_review(
         self,
         observation_id: str,
@@ -885,7 +963,7 @@ class AguilaV2Storage:
         actor_id: str,
         rationale: str,
     ) -> ObservationRecord | None:
-        """Registra decisión humana autorizada de cierre o reapertura."""
+        """Registra decisión humana autorizada de cierre o reapertura con guardas HITL."""
         now_iso = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
             row = conn.execute(
@@ -896,6 +974,35 @@ class AguilaV2Storage:
                 return None
             rec = ObservationRecord.model_validate_json(row["payload_json"])
             if decision == "APPROVE_CLOSE":
+                if not (rec.evidence_after_url or "").strip():
+                    raise ValueError(
+                        "Se requiere evidencia fotográfica posterior de reparación antes de aprobar el cierre."
+                    )
+                if rec.status == "REJECTED_CLOSURE":
+                    raise ValueError(
+                        "La evidencia posterior fue rechazada; adjunta una captura válida antes de cerrar."
+                    )
+                if rec.requires_recapture or rec.visual_validation_status in (
+                    "rejected_evidence",
+                    "pending_visual_verification",
+                ):
+                    raise ValueError(
+                        "El hallazgo requiere recaptura o verificación visual de evidencia antes del cierre HITL."
+                    )
+                if rec.instance_id:
+                    inst_row = conn.execute(
+                        "SELECT payload_json FROM control_instances WHERE instance_id = ?",
+                        (rec.instance_id,),
+                    ).fetchone()
+                    if inst_row is not None:
+                        inst = ControlInstance.model_validate_json(inst_row["payload_json"])
+                        if inst.requires_recapture or inst.visual_validation_status in (
+                            "rejected_evidence",
+                            "pending_visual_verification",
+                        ):
+                            raise ValueError(
+                                "El control asociado tiene evidencia rechazada o sin validar; recaptura antes de cerrar."
+                            )
                 new_status: ObservationStatus = "VERIFIED_CLOSED"
                 new_review: ReviewStatus = "CLOSED_BY_HUMAN"
                 closed_at: str | None = now_iso
@@ -912,6 +1019,7 @@ class AguilaV2Storage:
                     "reviewed_by": actor_id,
                     "reviewed_at": now_iso,
                     "review_decision_note": rationale,
+                    "requires_recapture": False if decision == "APPROVE_CLOSE" else rec.requires_recapture,
                 }
             )
             conn.execute(

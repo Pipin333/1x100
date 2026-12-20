@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 import httpx
 
-from aguila.backend.report_renderer import RenderedReportCard, format_clt_datetime
+from aguila.backend.report_renderer import RenderedReportBundle, format_clt_datetime
 from aguila.backend.storage import AguilaV2Storage, OutboxItem
 from aguila.domain.models import DeliveryStatus, ObservationRecord
 
@@ -82,7 +82,7 @@ class SimulatedTelegramChannel:
             latency_ms=(time.monotonic() - t0) * 1000.0,
         )
 
-    def send_report(self, card: RenderedReportCard) -> NotificationResult:
+    def send_report(self, bundle: RenderedReportBundle) -> NotificationResult:
         """Simula envío de informe sin contactar red externa."""
         t0 = time.monotonic()
         if self.mode == "offline":
@@ -103,12 +103,12 @@ class SimulatedTelegramChannel:
                 error="Error simulado al enviar informe.",
                 latency_ms=(time.monotonic() - t0) * 1000.0,
             )
-        self.sent_report_ids.append(card.report_id)
+        self.sent_report_ids.append(bundle.report_id)
         return NotificationResult(
             outcome="PROVIDER_ACCEPTED",
             provider_message_id=f"sim_rep_{len(self.sent_report_ids):04d}",
             latency_ms=(time.monotonic() - t0) * 1000.0,
-            sent_parts=("card_png",),
+            sent_parts=("card_png", "summary_text", "html_report"),
         )
 
 
@@ -227,8 +227,25 @@ class TelegramHttpChannel:
             latency_ms=latency,
         )
 
-    def send_report(self, card: RenderedReportCard) -> NotificationResult:
-        """Envía una sola tarjeta ejecutiva con acceso al informe completo."""
+    def send_proposal(self, caption: str, document: bytes) -> NotificationResult:
+        """Envía documento HTML con alternativas de remediación para un hallazgo."""
+        if not self.is_enabled():
+            return NotificationResult(outcome="OFFLINE_LOCAL")
+        with self._client() as client:
+            ok, mid, err, uncertain = self._post_api(
+                client,
+                "sendDocument",
+                data={"chat_id": self.chat_id, "caption": caption},
+                files={"document": ("Aguila_propuesta.html", document, "text/html")},
+            )
+        return NotificationResult(
+            outcome="PROVIDER_ACCEPTED" if ok else ("TIMEOUT_UNCERTAIN" if uncertain else "FAILED"),
+            provider_message_id=mid,
+            error=err,
+        )
+
+    def send_report(self, bundle: RenderedReportBundle) -> NotificationResult:
+        """Envía una tarjeta ejecutiva con enlace al informe completo."""
         t0 = time.monotonic()
         if not self.is_enabled():
             return NotificationResult(
@@ -239,24 +256,25 @@ class TelegramHttpChannel:
 
         data: dict[str, Any] = {
             "chat_id": self.chat_id,
-            "caption": card.short_caption_html,
+            "caption": bundle.short_caption_html,
             "parse_mode": "HTML",
         }
         if self.public_url.startswith("https://"):
-            report_id = quote(card.report_id, safe="")
+            report_id = quote(bundle.report_id, safe="")
             data["reply_markup"] = json.dumps({"inline_keyboard": [[{
                 "text": "Ver informe completo",
                 "url": f"{self.public_url}/api/v1/reports/{report_id}/export",
             }]]}, ensure_ascii=False)
-
         with self._client() as client:
-            ok, message_id, err, timed_out = self._post_api(
-                client, "sendPhoto", data=data,
-                files={"photo": ("resumen_aguila.png", card.card_png, "image/png")},
+            ok, card_msg_id, err, timed_out = self._post_api(
+                client,
+                "sendPhoto",
+                data=data,
+                files={"photo": ("resumen_aguila.png", bundle.card_png, "image/png")},
             )
         return NotificationResult(
             outcome="PROVIDER_ACCEPTED" if ok else ("TIMEOUT_UNCERTAIN" if timed_out else "FAILED"),
-            provider_message_id=message_id if ok else None,
+            provider_message_id=card_msg_id if ok else None,
             error=err,
             latency_ms=(time.monotonic() - t0) * 1000.0,
             sent_parts=("card_png",) if ok else (),

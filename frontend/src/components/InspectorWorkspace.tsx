@@ -1,7 +1,10 @@
 import { PlanImport } from "./PlanImport";
 import { VisualGuideCard } from "./VisualGuideCard";
 import { getVisualGuideForItem } from "../constants/visualGuides";
+import { TrackerStrip } from "./DesignPrimitives";
+import { buildSessionTracker } from "../lib/analyticsLayout";
 import { evaluateStep, measurementBlocker } from "../lib/normativeCheck";
+import { BEDROOM_STEP, bedroomGuideElements, VISIBLE_ELEMENT_LABELS } from "../lib/bedroomVisualGuide";
 import { NormativeCheckPanel } from "./NormativeCheckPanel";
 import type { InspectionPlan } from "../lib/planRooms";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -51,7 +54,9 @@ import type {
   ProtocolsPayload,
   SessionSnapshot,
   SiteAssignment,
+  VisualAlignmentResult,
 } from "../types";
+import { formatVisualRejectionAlert } from "../lib/visualGate";
 
 type InspectorSubTab = "recorrido" | "resumen";
 
@@ -91,6 +96,7 @@ interface InspectorWorkspaceProps {
   physicalConfirmed: boolean;
   tapCapture: TapCaptureResult | null;
   photoChecks: ClientPhotoCheck[];
+  visualRejection?: VisualAlignmentResult | null;
   maxPhotos: number;
   recording: boolean;
   recordingSecondsLeft: number | null;
@@ -140,6 +146,7 @@ export function InspectorWorkspace({
   physicalConfirmed,
   tapCapture,
   photoChecks,
+  visualRejection = null,
   maxPhotos,
   recording,
   recordingSecondsLeft,
@@ -249,6 +256,14 @@ export function InspectorWorkspace({
       ? Math.round((session.metrics.evaluated_e / session.metrics.applicable_a) * 100)
       : 0
     : 0;
+
+  const sessionTrackerItems = useMemo(
+    () =>
+      session
+        ? buildSessionTracker(session.controls, activeCtrl?.instance_id)
+        : [],
+    [session, activeCtrl?.instance_id]
+  );
 
   const currentStepNumber =
     session && activeCtrl
@@ -854,6 +869,19 @@ export function InspectorWorkspace({
                 <div className="progress-track" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
                   <div className={`progress-fill ${progressPct === 100 ? "complete" : ""}`} style={{ width: `${progressPct}%` }} />
                 </div>
+                {sessionTrackerItems.length > 0 && (
+                  <div className="ag-session-tracker">
+                    <TrackerStrip
+                      items={sessionTrackerItems}
+                      ariaLabel="Controles del recorrido; toca un bloque para ir directo"
+                      onSelect={(id) => {
+                        setSecondaryAction(null);
+                        setShowNoteInput(false);
+                        onSelectControl(id);
+                      }}
+                    />
+                  </div>
+                )}
               </section>
 
               {session.session.status === "PAUSED" && (
@@ -887,24 +915,38 @@ export function InspectorWorkspace({
                   const allRequiredDone = missingEvidence.length === 0;
                   const hasRejectedPhoto = photoChecks.some((p) => !p.isAcceptable);
                   const defs = protocols?.normative_checks?.[activeCtrl.step_code] ?? [];
-                  const blocker = measurementBlocker(evaluateStep(defs, normativeInputs));
-                  const pendingCapture = photoChecks.some(p => p.reviewPending);
-                  const pendingEvidence = pendingCapture || (!acceptablePhotos.length &&
-                    Object.keys(activeCtrl.evidence_urls ?? {}).some(k => k.startsWith("PENDING_PHOTO_")));
+                  const blocker = measurementBlocker(evaluateStep(defs, normativeInputs), activeCtrl.required_evidence.includes("PHOTO"));
+                  const bedroom = activeCtrl.step_code === BEDROOM_STEP;
+                  const visualElements = bedroomGuideElements(activeCtrl.step_code, photoChecks);
+                  const pendingCapture = photoChecks.some(
+                    (p) => p.reviewPending && p.visualValidationStatus !== "pending_sync"
+                  );
+                  const hasOfflineSyncPhoto = photoChecks.some(
+                    (p) => p.visualValidationStatus === "pending_sync"
+                  );
+                  const requiresRecapturePending =
+                    acceptablePhotos.length === 0 &&
+                    (Boolean(activeCtrl.requires_recapture) ||
+                      Object.keys(activeCtrl.evidence_urls ?? {}).some((k) =>
+                        k.startsWith("PENDING_PHOTO_")
+                      ));
+                  const pendingEvidence = pendingCapture || requiresRecapturePending;
                   const canMarkOk = !pendingEvidence && allRequiredDone && !hasRejectedPhoto && !recording && !blocker;
                   const okHint = recording
                     ? "Espera a que termine la grabación del golpe."
-                    : pendingEvidence
-                      ? "Foto pendiente de revisión. Repite la toma para marcar Está bien."
-                      : hasRejectedPhoto
-                        ? "Una foto salió movida. Repítela o quítala."
-                        : missingEvidence.includes("PHOTO") && missingEvidence.includes("AUDIO_TAP")
-                          ? "Falta grabar el golpe y tomar la foto."
-                          : missingEvidence.includes("PHOTO")
-                            ? "Falta tomar la foto."
-                            : missingEvidence.includes("AUDIO_TAP")
-                              ? "Falta grabar el golpe."
-                              : blocker;
+                    : activeCtrl.requires_recapture && acceptablePhotos.length === 0
+                      ? "La foto anterior fue rechazada. Toma una nueva foto guiándote por la Guía Visual."
+                      : pendingEvidence
+                        ? "Foto pendiente de revisión. Repite la toma para marcar Está bien."
+                        : hasRejectedPhoto
+                          ? "Una foto salió movida. Repítela o quítala."
+                          : missingEvidence.includes("PHOTO") && missingEvidence.includes("AUDIO_TAP")
+                            ? "Falta grabar el golpe y tomar la foto."
+                            : missingEvidence.includes("PHOTO")
+                              ? "Falta tomar la foto."
+                              : missingEvidence.includes("AUDIO_TAP")
+                                ? "Falta grabar el golpe."
+                                : blocker;
                   let proactive: {
                     kind: "warn" | "info" | "ok";
                     text: string;
@@ -927,6 +969,11 @@ export function InspectorWorkspace({
                       kind: "info",
                       text: tapCapture.message,
                     };
+                  } else if (hasOfflineSyncPhoto && canMarkOk) {
+                    proactive = {
+                      kind: "info",
+                      text: "Foto guardada localmente (pending_sync). Se verificará al recuperar conexión.",
+                    };
                   } else if (canMarkOk) {
                     proactive = {
                       kind: "ok",
@@ -941,50 +988,91 @@ export function InspectorWorkspace({
                       aria-label={`Control activo: ${activeCtrl.title}`}
                     >
                       <div className="task-capture-section">
-                      <div className="task-meta-row">
-                        <span className="task-meta-mono">
-                          {(activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)).toUpperCase()} · {String(currentStepNumber).padStart(2, "0")}/{String(session.metrics.applicable_a).padStart(2, "0")}
-                        </span>
-                        <span
-                          className={`badge ${
-                            activeCtrl.severity === "CRITICAL" ? "danger" : "warn"
-                          }`}
-                        >
-                          {formatSeverity(activeCtrl.severity)}
-                        </span>
-                      </div>
-
-                      <div className="task-title-row">
-                        <h2 className="task-title">{activeCtrl.title}</h2>
-                        <button
-                          type="button"
-                          className="btn-speak"
-                          onClick={() => onSpeakPrompt(activeCtrl.voice_prompt)}
-                        >
-                          <Volume2 size={16} />
-                          Escuchar
-                        </button>
-                      </div>
-
-                      <p className="task-prompt">{activeCtrl.voice_prompt}</p>
-
-                      {activeCtrl.tolerance_ref && (
-                        <div className="tolerance-box">
-                          <strong>Referencia CDT:</strong> {activeCtrl.tolerance_ref}
+                      <div className="ag-task-header-block">
+                        <div className="task-meta-row">
+                          <span className="task-meta-mono">
+                            {(activeCtrl.room_label || formatRoomName(activeCtrl.room_code, protocols)).toUpperCase()} · {String(currentStepNumber).padStart(2, "0")}/{String(session.metrics.applicable_a).padStart(2, "0")}
+                          </span>
+                          <div className="row-gap">
+                            <span className="task-cat-badge">
+                              {renderCategoryIcon(catMeta.category)}
+                              {catMeta.label}
+                            </span>
+                            <span
+                              className={`badge ${
+                                activeCtrl.severity === "CRITICAL" ? "danger" : "warn"
+                              }`}
+                            >
+                              {formatSeverity(activeCtrl.severity)}
+                            </span>
+                          </div>
                         </div>
-                      )}
+
+                        <div className="task-title-row">
+                          <h2 className="task-title">{activeCtrl.title}</h2>
+                          <button
+                            type="button"
+                            className="btn-speak"
+                            onClick={() => onSpeakPrompt(activeCtrl.voice_prompt)}
+                          >
+                            <Volume2 size={16} />
+                            Escuchar
+                          </button>
+                        </div>
+
+                        <p className="task-prompt">{activeCtrl.voice_prompt}</p>
+
+                        {activeCtrl.tolerance_ref && (
+                          <div className="tolerance-box">
+                            <strong>Referencia CDT:</strong> {activeCtrl.tolerance_ref}
+                          </div>
+                        )}
+                      </div>
 
                       {defs.length > 0 && (
-                        <details className="norm-optional">
-                          <summary>{blocker ? "Revisar medidas pendientes" : "Revisar criterios y medidas"}</summary>
+                        <details className="norm-optional ag-norm-disclosure" open={visualElements.length > 0 || undefined}>
+                          <summary className="ag-norm-summary">
+                            <span>
+                              {blocker ? "Verificación normativa y tramos" : "Criterios normativos y tramos"}
+                            </span>
+                            <span
+                              className={`badge ${
+                                blocker
+                                  ? "warn"
+                                  : defs.some((d) => d.measures.length > 0)
+                                    ? "ok"
+                                    : "neutral"
+                              }`}
+                            >
+                              {blocker
+                                ? "Por completar"
+                                : defs.some((d) => d.measures.length > 0)
+                                  ? "Listo"
+                                  : "Referencia"}
+                            </span>
+                          </summary>
                           <NormativeCheckPanel
                             defs={defs}
                             inputs={normativeInputs}
                             notice={protocols?.normative_exam?.notice ?? null}
                             onChange={onNormativeInputsChange}
+                            bedroom={bedroom}
+                            visualElements={visualElements}
                           />
                         </details>
                       )}
+
+                      <div className="ag-task-surface">
+                        <div className="ag-surface-head">
+                          <strong>Evidencia requerida</strong>
+                          <span className={`badge ${allRequiredDone && !hasRejectedPhoto && !pendingEvidence ? "ok" : "warn"}`}>
+                            {allRequiredDone && !hasRejectedPhoto && !pendingEvidence
+                              ? "Lista"
+                              : pendingEvidence
+                                ? "En revisión"
+                                : "Pendiente"}
+                          </span>
+                        </div>
 
                       <div
                         className="evidence-checklist"
@@ -1081,6 +1169,25 @@ export function InspectorWorkspace({
                         )}
 
                         <div>
+                          {visualRejection && (
+                            <div
+                              className="banner danger"
+                              role="alert"
+                              aria-live="assertive"
+                              style={{ marginBottom: 10 }}
+                            >
+                              <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                              <div>
+                                <strong>Foto rechazada:</strong>{" "}
+                                {formatVisualRejectionAlert(visualRejection, activeCtrl.title)}
+                                {visualRejection.retry_guidance && (
+                                  <div style={{ marginTop: 4, fontSize: "0.86rem" }}>
+                                    {visualRejection.retry_guidance}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
                           <input
                             id="inp-step-photo"
                             type="file"
@@ -1126,12 +1233,21 @@ export function InspectorWorkspace({
                                         ×
                                       </button>
                                     </div>
+                                    {!p.reviewPending && !!p.visibleElements?.length && (
+                                      <span className="photo-element-label">{p.visibleElements.map(element => VISIBLE_ELEMENT_LABELS[element]).join(", ")}</span>
+                                    )}
                                     <div
                                       className={`photo-telemetry-bar ${p.isAcceptable && !p.reviewPending ? "ok" : "warn"}`}
                                       aria-live="polite"
                                     >
                                       {p.isAcceptable ? (
-                                        <strong>{p.reviewPending ? "Pendiente de revisión" : "Foto lista"}</strong>
+                                        <strong>
+                                          {p.visualValidationStatus === "pending_sync"
+                                            ? "Pendiente de sincronización"
+                                            : p.reviewPending
+                                              ? "Pendiente de revisión"
+                                              : "Foto lista"}
+                                        </strong>
                                       ) : (
                                         <>
                                           <span>{formatPhotoIssues(p.issues)}</span>
@@ -1152,12 +1268,19 @@ export function InspectorWorkspace({
                           )}
                         </div>
                       </div>
+                      </div>
 
                       </div>
-                      {visualGuide && <VisualGuideCard key={visualGuide.id} guide={visualGuide} />}
+                      {visualGuide && (
+                        <VisualGuideCard
+                          key={visualGuide.id}
+                          guide={visualGuide}
+                          highlighted={Boolean(visualRejection || (activeCtrl.requires_recapture && acceptablePhotos.length === 0))}
+                        />
+                      )}
 
                       <div className="task-decision-section">
-                      <div>
+                      <div className="ag-task-surface">
                         <span className="quick-chips-label">
                           Notas rápidas (un toque, sin teclado)
                         </span>
@@ -1522,6 +1645,7 @@ export function InspectorWorkspace({
                         )}
                       </div>
 
+                      <div className="ag-decision-dock">
                       {!canMarkOk && okHint && (
                         <p id="ok-hint" className="ok-hint" role="status" aria-live="polite">
                           {okHint}
@@ -1632,6 +1756,7 @@ export function InspectorWorkspace({
                           </div>
                         </div>
                       )}
+                      </div>
                       </div>
                     </section>
                   );

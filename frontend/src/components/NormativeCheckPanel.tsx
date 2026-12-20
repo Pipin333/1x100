@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Scale } from "lucide-react";
 import { evaluateStep, outcomeBadgeClass, tramoOptions } from "../lib/normativeCheck";
+import { confirmNoEscape, escapeRules, splitBedroomRules, VISIBLE_ELEMENT_LABELS, type VisibleElement } from "../lib/bedroomVisualGuide";
 import type { NormativeCheckDef, NormativeCheckResult, NormativeInputs, NormativeTramo } from "../types";
 
 interface NormativeCheckPanelProps {
@@ -8,6 +9,8 @@ interface NormativeCheckPanelProps {
   inputs: NormativeInputs;
   notice: string | null;
   onChange: (next: NormativeInputs) => void;
+  bedroom?: boolean;
+  visualElements?: VisibleElement[];
 }
 
 /**
@@ -16,7 +19,7 @@ interface NormativeCheckPanelProps {
  * la sugerencia (cumple / no cumple / requiere revisión). No es dictamen: el
  * encargado la confirma o la descarta en su bandeja.
  */
-export function NormativeCheckPanel({ defs, inputs, notice, onChange }: NormativeCheckPanelProps) {
+export function NormativeCheckPanel({ defs, inputs, notice, onChange, bedroom, visualElements = [] }: NormativeCheckPanelProps) {
   const [typing, setTyping] = useState<Record<string, boolean>>({});
   if (!defs.length) return null;
   const results = evaluateStep(defs, inputs);
@@ -27,6 +30,106 @@ export function NormativeCheckPanel({ defs, inputs, notice, onChange }: Normativ
     onChange({ ...inputs, [ruleId]: { ...prev, ...patch } });
   }
 
+  function renderRule(def: NormativeCheckDef) {
+    const res = results[defs.indexOf(def)];
+    const given = inputs[def.rule_id] ?? { aplica: true, valores: {} };
+    return (
+      <article key={def.rule_id} className="norm-rule">
+        <div className="row-between">
+          <strong>
+            {def.rule_id} · {def.article}
+          </strong>
+          <span className={`badge ${outcomeBadgeClass(res.outcome)}`}>{res.outcome_label}</span>
+        </div>
+        <p className="norm-requisito">{def.requisito}</p>
+        {def.guia && <p className="muted-text">{def.guia}</p>}
+
+        {given.aplica &&
+          def.measures.map((m, j) => {
+            const id = `norm-${def.rule_id}-${m.key}`;
+            const typed = given.valores[m.key] ?? "";
+            const chosen = given.tramos?.[m.key];
+            const showInput = typing[id] || typed !== "" || res.measures[j]?.tramo === "medio";
+            const pick = (tramo: NormativeTramo) => {
+              const tramos = { ...(given.tramos ?? {}) };
+              if (chosen === tramo) delete tramos[m.key];
+              else tramos[m.key] = tramo;
+              update(def.rule_id, { tramos });
+            };
+            return (
+              <div key={m.key} className="norm-measure">
+                <span id={`${id}-label`} className="norm-measure-label">
+                  {m.label} ({m.unit})
+                </span>
+                <div className="chips-grid norm-tramos" role="group" aria-labelledby={`${id}-label`}>
+                  {tramoOptions(m).map((o) => (
+                    <button
+                      key={o.tramo}
+                      type="button"
+                      className={`chip-btn ${chosen === o.tramo && !typed ? "active" : ""}`}
+                      aria-pressed={chosen === o.tramo && !typed}
+                      disabled={typed !== ""}
+                      onClick={() => pick(o.tramo)}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+                {showInput ? (
+                  <>
+                    <label htmlFor={id} className="sr-only">
+                      {m.label} en {m.unit}
+                    </label>
+                    <input
+                      id={id}
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      placeholder={`Cifra exacta (${placeholderFor(m)})`}
+                      value={typed}
+                      onChange={(e) =>
+                        update(def.rule_id, { valores: { ...given.valores, [m.key]: e.target.value } })
+                      }
+                    />
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-compact btn-ghost"
+                    onClick={() => setTyping((prev) => ({ ...prev, [id]: true }))}
+                  >
+                    Anotar cifra exacta (opcional)
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+        <label className="norm-na">
+          <input
+            type="checkbox"
+            checked={!given.aplica}
+            onChange={(e) => update(def.rule_id, { aplica: !e.target.checked })}
+          />
+          No aplica a este elemento
+        </label>
+        <p className="norm-motivo" aria-live="polite">
+          {res.motivo}
+        </p>
+      </article>
+    );
+  }
+
+  const guided = bedroom && visualElements.length > 0;
+  const paintFirst = guided && visualElements.includes("PAINT") && !visualElements.includes("DOOR");
+  const { focused, remaining } = splitBedroomRules(defs, visualElements);
+  const escape = bedroom ? escapeRules(defs) : [];
+  const escapeConfirmed = escape.length > 0 && escape.every(def => inputs[def.rule_id]?.aplica === false);
+  const remainingPending = remaining.filter(def => {
+    const result = results[defs.indexOf(def)];
+    return result.outcome !== "NO_APLICA" && result.measures.some(measure => measure.ok !== true);
+  }).length;
+
   return (
     <section className="norm-panel" aria-labelledby="norm-panel-title">
       <h3 id="norm-panel-title" className="norm-panel-title">
@@ -35,96 +138,35 @@ export function NormativeCheckPanel({ defs, inputs, notice, onChange }: Normativ
         <span className="badge neutral">Examen de referencia</span>
       </h3>
       {notice && <p className="norm-notice">{notice}</p>}
-
-      {defs.map((def, i) => {
-        const res = results[i];
-        const given = inputs[def.rule_id] ?? { aplica: true, valores: {} };
-        return (
-          <article key={def.rule_id} className="norm-rule">
-            <div className="row-between">
-              <strong>
-                {def.rule_id} · {def.article}
-              </strong>
-              <span className={`badge ${outcomeBadgeClass(res.outcome)}`}>{res.outcome_label}</span>
-            </div>
-            <p className="norm-requisito">{def.requisito}</p>
-            {def.guia && <p className="muted-text">{def.guia}</p>}
-
-            {given.aplica &&
-              def.measures.map((m, j) => {
-                const id = `norm-${def.rule_id}-${m.key}`;
-                const typed = given.valores[m.key] ?? "";
-                const chosen = given.tramos?.[m.key];
-                const showInput = typing[id] || typed !== "" || res.measures[j]?.tramo === "medio";
-                const pick = (tramo: NormativeTramo) => {
-                  const tramos = { ...(given.tramos ?? {}) };
-                  if (chosen === tramo) delete tramos[m.key];
-                  else tramos[m.key] = tramo;
-                  update(def.rule_id, { tramos });
-                };
-                return (
-                  <div key={m.key} className="norm-measure">
-                    <span id={`${id}-label`} className="norm-measure-label">
-                      {m.label} ({m.unit})
-                    </span>
-                    <div className="chips-grid norm-tramos" role="group" aria-labelledby={`${id}-label`}>
-                      {tramoOptions(m).map((o) => (
-                        <button
-                          key={o.tramo}
-                          type="button"
-                          className={`chip-btn ${chosen === o.tramo && !typed ? "active" : ""}`}
-                          aria-pressed={chosen === o.tramo && !typed}
-                          disabled={typed !== ""}
-                          onClick={() => pick(o.tramo)}
-                        >
-                          {o.label}
-                        </button>
-                      ))}
-                    </div>
-                    {showInput ? (
-                      <>
-                        <label htmlFor={id} className="sr-only">
-                          {m.label} en {m.unit}
-                        </label>
-                        <input
-                          id={id}
-                          type="text"
-                          inputMode="decimal"
-                          autoComplete="off"
-                          placeholder={`Cifra exacta (${placeholderFor(m)})`}
-                          value={typed}
-                          onChange={(e) =>
-                            update(def.rule_id, { valores: { ...given.valores, [m.key]: e.target.value } })
-                          }
-                        />
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-compact btn-ghost"
-                        onClick={() => setTyping((prev) => ({ ...prev, [id]: true }))}
-                      >
-                        Anotar cifra exacta (opcional)
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-
-            <label className="norm-na">
-              <input
-                type="checkbox"
-                checked={!given.aplica}
-                onChange={(e) => update(def.rule_id, { aplica: !e.target.checked })}
-              />
-              No aplica a este elemento
-            </label>
-            <p className="norm-motivo" aria-live="polite">
-              {res.motivo}
-            </p>
-          </article>
-        );
-      })}
+      {guided && (
+        <div className="norm-visual-guidance" role="status">
+          <strong>Elemento identificado: {visualElements.map(element => VISIBLE_ELEMENT_LABELS[element]).join(", ")}</strong>
+          <p>Revisa primero los criterios de la foto. Las demás verificaciones siguen disponibles para completar el control.</p>
+          {visualElements.includes("WINDOW") && <p>Comprueba personalmente apertura, cierre y ajuste de la ventana.</p>}
+          {visualElements.includes("DOOR") && <p>Comprueba personalmente apertura, cierre y ajuste de la puerta.</p>}
+        </div>
+      )}
+      {paintFirst && focused.map(renderRule)}
+      {escape.length > 0 && (
+        <div className="norm-visual-guidance">
+          <p>Las reglas de escape solo aplican si hay una puerta o vano de escape en este control.</p>
+          <button type="button" className="btn btn-ghost norm-confirm-escape" disabled={escapeConfirmed}
+            onClick={() => onChange(confirmNoEscape(defs, inputs))}>
+            {escapeConfirmed ? "Reglas de escape: No aplica confirmado" : "Confirmo que no hay puerta ni vano de escape"}
+          </button>
+        </div>
+      )}
+      {guided ? (
+        <>
+          {!paintFirst && focused.map(renderRule)}
+          {remaining.length > 0 && (
+            <details className="norm-other-checks">
+              <summary>Otras verificaciones ({remainingPending} por completar)</summary>
+              {remaining.map(renderRule)}
+            </details>
+          )}
+        </>
+      ) : defs.map(renderRule)}
 
       {anyFail && (
         <div className="banner warn" role="status">

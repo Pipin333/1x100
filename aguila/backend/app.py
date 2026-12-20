@@ -39,7 +39,7 @@ from aguila.backend.agent import ConversationalAgentService
 from aguila.backend.foundry import FoundryClient
 from aguila.backend.report_agent import ReportAgentService
 from aguila.backend.dashboard import build_manager_dashboard
-from aguila.backend.visual_evidence import VisualEvidenceService, check_chat_photo, clean_image, unavailable
+from aguila.backend.visual_evidence import VisualEvidenceService, build_alignment_payload, check_chat_photo, clean_image, unavailable
 from aguila.domain.visual_policy import normative_blockers
 from aguila.backend.remediation_agent import RemediationAgentService
 from aguila.backend.notifier import (
@@ -50,9 +50,8 @@ from aguila.backend.notifier import (
     TelegramHttpChannel,
 )
 from aguila.backend.normativa import build_normativa_router
-from aguila.backend.report_renderer import (
-    RenderedReportCard, build_report_card, render_executive_html_report, report_html_filename,
-)
+from aguila.backend.telegram_brief import proposal_document
+from aguila.backend.report_renderer import RenderedReportBundle, build_report_bundle
 from aguila.backend.reporting import ReceptionReportBuilder
 from aguila.backend.storage import AguilaV2Storage
 from aguila.domain.acoustic import TAP_REPORT_NOTICE, analyze_ceramic_tap_wav, build_tap_check
@@ -89,6 +88,7 @@ from aguila.domain.models import (
     NormativeReviewDecision,
     ObservationStatus,
     ReportState,
+    VisualValidationStatus,
     SiteAssignment,
 )
 from aguila.domain.normativa_catalog import NormativeCatalog
@@ -111,7 +111,7 @@ from aguila.domain.session_engine import (
 )
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,100}$")
-AUTHORIZED_REVIEW_ROLES = {"QUALITY_LEAD", "SITE_MANAGER"}
+AUTHORIZED_REVIEW_ROLES = {"QUALITY_LEAD", "SITE_MANAGER", "ADMIN"}
 DEFAULT_SITE_ID = "OBRA-LOS-CASTANOS"
 MAX_PHOTOS_PER_TURN = 4
 
@@ -133,6 +133,8 @@ class AppSettings:
     offline_mode: bool = True
     seed_on_startup: bool = True
     development: bool = False
+    # Atajos de acceso para la demo (AGUILA_DEMO_LOGIN=true). Apagado por defecto.
+    demo_login: bool = False
     # Solo para la muestra local aislada. No se carga desde la API ni el entorno.
     demo_at: datetime | None = None
     site_id: str = DEFAULT_SITE_ID
@@ -169,6 +171,11 @@ class AppSettings:
             frontend_dist_dir=Path(os.getenv("AGUILA_FRONTEND_DIST", "frontend/dist")),
             offline_mode=os.getenv("AGUILA_OFFLINE_MODE", "true").lower() == "true",
             development=os.getenv("AGUILA_ENV") == "development",
+            demo_login=(
+                os.getenv("AGUILA_DEMO_LOGIN")
+                if os.getenv("AGUILA_DEMO_LOGIN") is not None
+                else os.getenv("AGUILA_DEMO_LOGIN_ENABLED", "false")
+            ).strip().lower() == "true",
             site_id=os.getenv("AGUILA_SITE_ID", DEFAULT_SITE_ID),
             telegram_dry_run=os.getenv("TELEGRAM_DRY_RUN", "true").lower() == "true",
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
@@ -302,6 +309,11 @@ def create_app(
         channel=channel,
         offline_mode=cfg.offline_mode,
     )
+    demo_dispatcher = OutboxDispatcher(
+        storage=storage,
+        channel=SimulatedTelegramChannel(mode="ok"),
+        offline_mode=False,
+    )
     vlm_analyzer: VlmAnalyzer = analyzer or DeterministicOfflineAnalyzer()
     foundry = FoundryClient.from_env()
     visual_service = VisualEvidenceService(foundry=foundry)
@@ -344,7 +356,7 @@ def create_app(
         redoc_url="/redoc" if cfg.development else None,
         openapi_url="/openapi.json" if cfg.development else None,
     )
-    install_access(app, cfg.development, cfg.site_id)
+    install_access(app, cfg.development, cfg.site_id, cfg.demo_login)
 
     def trusted_role(request: Request, x_actor_role: str | None = Header(default=None)):
         return x_actor_role if cfg.development else request.state.account["role"]
@@ -370,6 +382,11 @@ def create_app(
         if payload is not None and not cfg.development and request.state.account["role"] == "INSPECTOR":
             return {**payload, "remediation_decision": None}
         return payload
+
+    def _is_demo_request(req: Request | None) -> bool:
+        if req is None or cfg.development:
+            return False
+        return bool(getattr(req.state, "account", {}).get("demo"))
 
     app.state.settings = cfg
     app.state.storage = storage
@@ -451,29 +468,44 @@ def create_app(
             observations=[o.model_copy(update={"remediation_decision": None}) for o in observations],
         )
 
-    def _render_snapshot_for(report: InspectionReportVersion) -> ReportRenderSnapshot:
-        return report.render_snapshot or _report_render_snapshot(
+    def _build_report_bundle_for(report: InspectionReportVersion) -> RenderedReportBundle:
+        snapshot = report.render_snapshot or _report_render_snapshot(
             report.site_id, report.unit_id, storage.list_control_instances(report.session_id),
             storage.list_observations(session_id=report.session_id, include_seed=False),
         )
-
-    def _build_report_card_for(report: InspectionReportVersion) -> RenderedReportCard:
-        snapshot = _render_snapshot_for(report)
-        return build_report_card(
-            report=report, site_name=snapshot.site_name, protocols=protocols,
-            observations=snapshot.observations, handover_status=snapshot.handover_status, vault=vault,
+        return build_report_bundle(
+            report=report, site_name=snapshot.site_name, protocols=protocols, contracts=contracts,
+            controls=snapshot.controls, observations=snapshot.observations,
+            handover_status=snapshot.handover_status, vault=vault,
         )
+
+    def _telegram_destination(report: InspectionReportVersion) -> str | None:
+        if not isinstance(channel, TelegramHttpChannel):
+            return None
+        return hashlib.sha256(json.dumps([
+            report.site_id, report.recipient_channel, str(channel.chat_id),
+        ]).encode()).hexdigest()
 
     async def _dispatch_report_via_channel(
         report: InspectionReportVersion,
         *,
         force_send: bool = False,
+        demo_mode: bool = False,
     ) -> tuple[InspectionReportVersion, NotificationResult | None]:
+        if demo_mode:
+            if report.delivery_status != "LOCAL_ONLY" or report.telegram_destination is not None:
+                updated = storage.update_report_delivery(report.report_id, "LOCAL_ONLY", None)
+                if updated is not None:
+                    report = updated
+            return report, NotificationResult(
+                outcome="OFFLINE_LOCAL",
+                error="Modo demo: notificación externa a Telegram simulada localmente.",
+            )
         if isinstance(channel, SimulatedTelegramChannel):
             if not force_send:
                 return report, None
-            card = _build_report_card_for(report)
-            res = channel.send_report(card)
+            bundle = _build_report_bundle_for(report)
+            res = channel.send_report(bundle)
             return report, NotificationResult(
                 outcome="OFFLINE_LOCAL",
                 error="Telegram real deshabilitado (modo simulación / dry-run).",
@@ -493,8 +525,8 @@ def create_app(
         if not force_send and (cfg.offline_mode or report.recipient_warning is not None):
             return report, None
 
-        card = _build_report_card_for(report)
-        res = await asyncio.to_thread(channel.send_report, card)  # type: ignore[attr-defined]
+        bundle = _build_report_bundle_for(report)
+        res = await asyncio.to_thread(channel.send_report, bundle)  # type: ignore[attr-defined]
         new_status: DeliveryStatus = report.delivery_status
         if res.outcome == "PROVIDER_ACCEPTED":
             new_status = "ALERT_SENT"
@@ -505,8 +537,9 @@ def create_app(
         elif res.outcome == "OFFLINE_LOCAL":
             new_status = "LOCAL_ONLY" if report.recipient_warning is None else "PENDING_RECIPIENT"
 
-        if new_status != report.delivery_status:
-            updated = storage.update_report_delivery(report.report_id, new_status)
+        destination = _telegram_destination(report) if new_status == "ALERT_SENT" else None
+        if new_status != report.delivery_status or report.telegram_destination != destination:
+            updated = storage.update_report_delivery(report.report_id, new_status, destination)
             if updated is not None:
                 report = updated
         return report, res
@@ -750,24 +783,52 @@ def create_app(
             raise HTTPException(status_code=404, detail="Sesión no encontrada.")
         return _build_session_snapshot(session_id, request)
 
-    async def check_relevance(raw, inst, step, proto):
+    async def check_relevance_for_step(raw: bytes, step: Any, room_code: str, scope: tuple[str, str, str], proto: Any) -> dict[str, Any]:
         if not visual_service.enabled:
-            return {"verdict": "OFF", "message": "Modo manual, sin auditoría visual."}
-        if len(raw) > max_snapshot or not check_chat_photo(raw, proto.globals):
-            return {"verdict": "QUALITY", "message": "Repite la foto con buena luz y enfoque."}
-        review = await visual_service.audit_photo(
-            raw, step, inst.room_code, (cfg.site_id, inst.session_id, inst.instance_id)
+            return build_alignment_payload(step=step, verdict="OFF")
+        if len(raw) > max_snapshot:
+            return build_alignment_payload(
+                step=step, verdict="QUALITY", quality_issues=["archivo excede el tamaño máximo permitido"]
+            )
+        try:
+            pq = evaluate_photo_quality(
+                raw,
+                min_sharpness=proto.globals.min_sharpness_laplacian,
+                min_brightness=proto.globals.min_brightness,
+                max_brightness=proto.globals.max_brightness,
+            )
+        except Exception:  # noqa: BLE001 — imagen corrupta o no JPEG
+            return build_alignment_payload(
+                step=step, verdict="QUALITY", quality_issues=["formato JPEG inválido o ilegible"]
+            )
+        if not pq.is_acceptable:
+            return build_alignment_payload(
+                step=step, verdict="QUALITY", quality_issues=pq.issues or ["foto borrosa, oscura o sobreexpuesta"]
+            )
+        review = await visual_service.audit_photo(raw, step, room_code, scope)
+        if (
+            review.get("verdict") == "UNCERTAIN"
+            and review.get("initial_verdict") == "MATCH"
+            and not review.get("second_read")
+        ):
+            review["message"] = (
+                "El elemento se identificó, pero la segunda lectura no se completó. "
+                "La foto se conserva para revisión."
+            )
+        return review
+
+    async def check_relevance(raw, inst, step, proto):
+        return await check_relevance_for_step(
+            raw, step, inst.room_code, (cfg.site_id, inst.session_id, inst.instance_id), proto
         )
-        messages = {
-            "MATCH": "Elemento identificado.",
-            "WRONG_OBJECT": f"La foto muestra otro elemento. Fotografía el control «{step.title}».",
-            "UNCERTAIN": f"No se distingue «{step.title}». Foto conservada para revisión. Puedes repetirla.",
-            "UNAVAILABLE": "No se pudo verificar la foto. Reintenta la sincronización.",
-        }
-        return {**review, "message": messages[review["verdict"]]}
 
     @app.post("/api/v1/sessions/{session_id}/controls/{instance_id}/photo-review")
     async def review_capture(session_id: str, instance_id: str, photo: UploadFile = File(...)):
+        session = storage.get_session(session_id)
+        if session is None:
+            raise HTTPException(404, "Sesión no encontrada.")
+        if not cfg.development and session.site_id != cfg.site_id:
+            raise HTTPException(403, "Obra no autorizada.")
         inst = storage.get_control_instance(instance_id)
         if inst is None or inst.session_id != session_id:
             raise HTTPException(404, "Control no encontrado en la sesión.")
@@ -775,7 +836,10 @@ def create_app(
         step = find_step(proto, inst.room_code, inst.step_code)
         if step is None:
             raise HTTPException(500, "Paso de protocolo inconsistente.")
-        return await check_relevance(await read_photo(photo, max_snapshot), inst, step, proto)
+        review = await check_relevance(await read_photo(photo, max_snapshot), inst, step, proto)
+        if review.get("verdict") in ("QUALITY", "WRONG_OBJECT"):
+            return JSONResponse(status_code=422, content=review)
+        return review
 
     @app.post("/api/v1/sessions/{session_id}/controls/{instance_id}/evaluate")
     async def evaluate_control(
@@ -796,6 +860,8 @@ def create_app(
         exception_authorized_by: str = Form(default=""),
         observation_id: str = Form(default=""),
         normative_inputs: str = Form(default="", max_length=8000),
+        offline_sync: bool = Form(default=False),
+        photo_sha256: str = Form(default="", max_length=64),
         audio: UploadFile | None = File(default=None),
         photo: UploadFile | None = File(default=None),
         extra_photos: list[UploadFile] | None = File(default=None),
@@ -825,6 +891,14 @@ def create_app(
 
         audio_bytes = await read_upload(audio, MAX_AUDIO_BYTES) if audio is not None else b""
         photo_bytes = await read_photo(photo, max_snapshot) if photo is not None else b""
+        if photo_sha256.strip():
+            expected_sha = photo_sha256.strip().lower()
+            actual_sha = hashlib.sha256(photo_bytes).hexdigest().lower() if photo_bytes else ""
+            if not photo_bytes or actual_sha != expected_sha:
+                raise HTTPException(
+                    status_code=422,
+                    detail="El hash SHA-256 de la fotografía no coincide con la captura original.",
+                )
         extra_photo_files = list(extra_photos or [])
         total_uploaded_photos = (1 if photo_bytes else 0) + len(extra_photo_files)
         if total_uploaded_photos > MAX_PHOTOS_PER_TURN:
@@ -890,9 +964,11 @@ def create_app(
             )
 
         # Revisar cada captura antes de guardarla, incluso al sincronizar sin previsualización.
+        has_defect_note = bool(inspector_text.strip()) and outcome in ("OBSERVED", "INCOMPLETE")
         pending_photos = []
         photo_reviews = []
         rejected = []
+        primary_rejection: dict[str, Any] | None = None
         if visual_service.enabled and (photo_bytes or extra_photo_bytes):
             retained = []
             captures = ([photo_bytes] if photo_bytes else []) + extra_photo_bytes
@@ -903,8 +979,13 @@ def create_app(
                 reviews = [await check_relevance(raw, inst, step, proto) for raw in captures]
             for index, (raw, review) in enumerate(zip(captures, reviews), 1):
                 photo_reviews.append({"index": index, **review})
-                if (review["verdict"] == "UNAVAILABLE" and visual_service.remote_configured
-                        and outcome != "OBSERVED" and not (outcome == "INCOMPLETE" and inspector_text.strip())):
+                if (
+                    review["verdict"] == "UNAVAILABLE"
+                    and visual_service.remote_configured
+                    and not offline_sync
+                    and not has_defect_note
+                    and outcome != "OBSERVED"
+                ):
                     # No confirmar la operación local ni perder el lote cuando el nodo falla.
                     raise HTTPException(503, review["message"])
                 if review["verdict"] == "UNAVAILABLE":
@@ -912,6 +993,8 @@ def create_app(
                 if review["verdict"] == "MATCH":
                     retained.append(raw)
                 else:
+                    if primary_rejection is None:
+                        primary_rejection = dict(review)
                     if review["verdict"] in ("UNCERTAIN", "UNAVAILABLE"):
                         pending_photos.append((index, raw))
                     rejected.append(f"Foto {index}: {review['message']}")
@@ -1001,8 +1084,44 @@ def create_app(
                 photo_quality_dict = pq.model_dump()
                 ai_indication["photo_quality"] = photo_quality_dict
                 photo_rejected = not pq.is_acceptable
-                if photo_rejected and outcome != "CONFORMANT" and not (outcome == "OBSERVED" and inspector_text.strip()):
+                if photo_rejected and primary_rejection is None:
+                    primary_rejection = build_alignment_payload(
+                        step=step, verdict="QUALITY", quality_issues=pq.issues
+                    )
+                if photo_rejected and not offline_sync and not has_defect_note:
+                    q_payload = primary_rejection or build_alignment_payload(
+                        step=step, verdict="QUALITY", quality_issues=pq.issues
+                    )
+                    partial_inst = inst.model_copy(
+                        update={
+                            "provided_evidence": sorted(provided_kinds) if audio_bytes else inst.provided_evidence,
+                            "evidence_urls": evidence_urls if audio_bytes else inst.evidence_urls,
+                            "acoustic_check": acoustic_check if audio_bytes else inst.acoustic_check,
+                            "control_state": "INCOMPLETE",
+                            "visual_validation_status": "rejected_evidence",
+                            "requires_recapture": True,
+                            "visual_rejection": q_payload,
+                            "updated_at": now_iso,
+                        }
+                    )
+                    att = ControlAttempt(
+                        attempt_id=attempt_id,
+                        instance_id=instance_id,
+                        attempt_no=attempt_no,
+                        actor_id=actor_id,
+                        captured_at_local=captured_ts,
+                        evaluation_outcome="INCOMPLETE",
+                        evidence_ids=evidence_ids,
+                        ai_indication=ai_indication,
+                        human_confirmation_text=inspector_text,
+                        reason="Foto insuficiente",
+                        content_sha256=content_sha256,
+                    )
+                    storage.record_control_attempt_and_update(att, partial_inst)
+                    snapshot_bad = _build_session_snapshot(session_id, request)
                     resp_bad = {
+                        **q_payload,
+                        "detail": q_payload["rejection_reason"],
                         "saved_evidence_ids": evidence_ids,
                         "photo_quality": photo_quality_dict,
                         "acoustic_result": acoustic_result_dict,
@@ -1010,37 +1129,15 @@ def create_app(
                             f"Foto insuficiente ({'; '.join(pq.issues)}). "
                             "No se perdió el audio previo; repite la foto o deja este punto pendiente."
                         ),
-                        "control_state": inst.control_state,
+                        "control": partial_inst.model_dump(),
+                        "control_state": "INCOMPLETE",
+                        "metrics": snapshot_bad["metrics"],
+                        "next_control": snapshot_bad["next_control"],
+                        "omitted_controls": snapshot_bad["omitted_controls"],
                         "missing_evidence": [
                             e for e in step.required_evidence if e not in provided_kinds
                         ],
                     }
-                    # No sobrescribir estado previo ni guardar evidencia inválida.
-                    if audio_bytes:
-                        partial_inst = inst.model_copy(
-                            update={
-                                "provided_evidence": sorted(provided_kinds),
-                                "evidence_urls": evidence_urls,
-                                "acoustic_check": acoustic_check,
-                                "control_state": "INCOMPLETE",
-                                "updated_at": now_iso,
-                            }
-                        )
-                        att = ControlAttempt(
-                            attempt_id=attempt_id,
-                            instance_id=instance_id,
-                            attempt_no=attempt_no,
-                            actor_id=actor_id,
-                            captured_at_local=captured_ts,
-                            evaluation_outcome="INCOMPLETE",
-                            evidence_ids=evidence_ids,
-                            ai_indication=ai_indication,
-                            human_confirmation_text=inspector_text,
-                            reason="Foto insuficiente",
-                            content_sha256=content_sha256,
-                        )
-                        storage.record_control_attempt_and_update(att, partial_inst)
-                        resp_bad["control_state"] = "INCOMPLETE"
                     return JSONResponse(status_code=422, content=resp_bad)
 
                 if not photo_rejected:
@@ -1190,6 +1287,33 @@ def create_app(
         created_obs: ObservationRecord | None = None
         recipient_warning: str | None = None
 
+        # Determinar estado de validación visual y bloqueo de cierre HITL
+        unretained_rejection = photo_rejected or (bool(rejected) and not photo_bytes)
+        if unretained_rejection:
+            has_hard_reject = photo_rejected or any(
+                r.get("verdict") in ("QUALITY", "WRONG_OBJECT") for r in photo_reviews
+            ) or not photo_reviews
+            next_visual_status = "rejected_evidence" if has_hard_reject else "pending_visual_verification"
+            next_requires_recapture = True
+            next_visual_rejection = primary_rejection or build_alignment_payload(
+                step=step, verdict="UNCERTAIN" if next_visual_status == "pending_visual_verification" else "QUALITY"
+            )
+        elif "PHOTO" in evidence_urls and not rejected:
+            next_visual_status = "aligned"
+            next_requires_recapture = False
+            next_visual_rejection = None
+        elif outcome in ("NOT_APPLICABLE", "DEFERRED"):
+            next_visual_status = inst.visual_validation_status
+            next_requires_recapture = False
+            next_visual_rejection = None
+        else:
+            next_visual_status = inst.visual_validation_status
+            next_requires_recapture = inst.requires_recapture
+            next_visual_rejection = inst.visual_rejection
+
+        should_create_obs = False
+        online_visual_rejected = (not offline_sync) and (not has_defect_note) and unretained_rejection
+
         if outcome == "NOT_APPLICABLE":
             if not reason.strip():
                 raise HTTPException(
@@ -1213,8 +1337,6 @@ def create_app(
                 effective_state = "INCOMPLETE"
                 agent_message = ("Hallazgo registrado. " if should_create_obs else "") + " ".join(rejected)
             elif missing and not exception_authorized_by.strip():
-                # Un control ya OBSERVED no vuelve a INCOMPLETE por seguir abierta su corrección;
-                # pero si es la primera evaluación y falta evidencia obligatoria, queda INCOMPLETE.
                 if inst.control_state == "OBSERVED" and outcome == "OBSERVED":
                     effective_state = "OBSERVED"
                 else:
@@ -1235,7 +1357,7 @@ def create_app(
                     else "Control pendiente de evidencia o revisión."
                 )
 
-            if should_create_obs:
+            if should_create_obs and not online_visual_rejected:
                 obs_id = observation_id or f"obs_{session.unit_id.lower()}_{step.step_code.lower()}_{attempt_no:02d}_{op_id[-6:]}"
                 obs_id = re.sub(r"[^A-Za-z0-9_-]", "_", obs_id)[:80]
                 matched_contract = (
@@ -1282,7 +1404,9 @@ def create_app(
                     session_id=session_id,
                     instance_id=instance_id,
                     review_status="PENDING_REVIEW",
-                    evidence_pending=bool(missing or rejected) or photo_rejected,
+                    evidence_pending=bool(missing or rejected) or photo_rejected or next_requires_recapture,
+                    visual_validation_status=next_visual_status,
+                    requires_recapture=next_requires_recapture,
                     contract_match_verified=matched_contract is not None,
                     normative_checks=normative_results,
                 )
@@ -1298,7 +1422,8 @@ def create_app(
                         i for i in storage.list_pending_outbox() if i.observation_id == obs_id
                     ]
                     if pending:
-                        dispatcher.dispatch_item(pending[0])
+                        target_dispatcher = demo_dispatcher if _is_demo_request(request) else dispatcher
+                        target_dispatcher.dispatch_item(pending[0])
                     created_obs = storage.get_observation(obs_id) or created_obs
 
         updated_inst = inst.model_copy(
@@ -1313,6 +1438,9 @@ def create_app(
                 "exception_authorized_by": exception_authorized_by.strip() or inst.exception_authorized_by,
                 "normative_checks": normative_results,
                 "acoustic_check": acoustic_check,
+                "visual_validation_status": next_visual_status,
+                "requires_recapture": next_requires_recapture,
+                "visual_rejection": next_visual_rejection,
                 "updated_at": now_iso,
             }
         )
@@ -1330,6 +1458,8 @@ def create_app(
             content_sha256=content_sha256,
         )
         storage.record_control_attempt_and_update(attempt, updated_inst)
+        if not online_visual_rejected and "PHOTO" in evidence_urls and not next_requires_recapture:
+            storage.resolve_observation_recapture(session_id, instance_id, evidence_urls["PHOTO"])
 
         snapshot = _build_session_snapshot(session_id, request)
         response_payload = {
@@ -1350,10 +1480,21 @@ def create_app(
             "next_control": snapshot["next_control"],
             "omitted_controls": snapshot["omitted_controls"],
         }
-        storage.save_idempotency(op_id, content_sha256, response_payload)
         await hub.broadcast(
             {"type": "session.updated", "session_id": session_id, "metrics": snapshot["metrics"]}
         )
+        if online_visual_rejected:
+            gate_payload = next_visual_rejection or build_alignment_payload(step=step, verdict="WRONG_OBJECT")
+            return JSONResponse(
+                status_code=422,
+                content={
+                    **gate_payload,
+                    "detail": gate_payload.get("rejection_reason") or agent_message,
+                    "control_state": updated_inst.control_state,
+                    **response_payload,
+                },
+            )
+        storage.save_idempotency(op_id, content_sha256, response_payload)
         return JSONResponse(status_code=201, content=response_payload)
 
     @app.post("/api/v1/sessions/{session_id}/reports")
@@ -1473,7 +1614,9 @@ def create_app(
         )
         request_hash = hashlib.sha256(options.model_dump_json().encode()).hexdigest()
         # Clientes anteriores sin op_id: reutilizar la misma versión si el contenido no cambió.
-        content = report.model_dump_json(exclude={"created_at", "report_id", "version_no"})
+        content = report.model_dump_json(
+            exclude={"created_at", "report_id", "version_no", "telegram_destination", "proposal_deliveries"}
+        )
         key = options.op_id or "legacy:" + hashlib.sha256(content.encode()).hexdigest()
         prior = storage.lookup_report_request(session_id, key)
         if prior:
@@ -1487,8 +1630,9 @@ def create_app(
             pending_rank = {iid: i for i, iid in enumerate(report.organization.ordered_pending_ids)}
             report.findings.sort(key=lambda item: findings_rank.get(str(item["observation_id"]), len(findings_rank)))
             report.omitted_controls.sort(key=lambda item: pending_rank.get(str(item["instance_id"]), len(pending_rank)))
+        demo_req = _is_demo_request(request)
         async_delivery = (
-            foundry is not None and assignment is not None and not cfg.offline_mode
+            not demo_req and foundry is not None and assignment is not None and not cfg.offline_mode
             and isinstance(channel, TelegramHttpChannel) and channel.is_enabled()
         )
         if async_delivery:
@@ -1503,12 +1647,14 @@ def create_app(
             active_report_dispatches.add(report.report_id)
             background_tasks.add_task(_dispatch_created_report, report)
         elif assignment is not None:
-            report, _ = await _dispatch_report_via_channel(report, force_send=False)
+            report, _ = await _dispatch_report_via_channel(
+                report, force_send=False, demo_mode=demo_req
+            )
         await hub.broadcast({"type": "report.created", "report": report.public_payload()})
         return JSONResponse(status_code=201, content=report.public_payload())
 
     @app.post("/api/v1/reports/{report_id}/send-telegram")
-    async def send_report_telegram(report_id: str) -> dict[str, Any]:
+    async def send_report_telegram(request: Request, report_id: str) -> dict[str, Any]:
         """Envía o reenvía un informe versionado al bot de Telegram configurado."""
         report = storage.get_report(report_id)
         if report is None:
@@ -1519,7 +1665,9 @@ def create_app(
             raise HTTPException(409, "El envío del informe está en curso.")
         active_report_dispatches.add(report_id)
         try:
-            updated_report, res = await _dispatch_report_via_channel(report, force_send=True)
+            updated_report, res = await _dispatch_report_via_channel(
+                report, force_send=True, demo_mode=_is_demo_request(request)
+            )
         finally:
             active_report_dispatches.discard(report_id)
         await hub.broadcast({"type": "report.updated", "report": updated_report.public_payload()})
@@ -1545,16 +1693,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Informe no encontrado.")
         if not cfg.development and report.site_id != cfg.site_id:
             raise HTTPException(status_code=403, detail="Obra no autorizada.")
-        snapshot = _render_snapshot_for(report)
-        html_bytes = render_executive_html_report(
-            report=report, site_name=snapshot.site_name, protocols=protocols, contracts=contracts,
-            controls=snapshot.controls, observations=snapshot.observations,
-            handover_status=snapshot.handover_status, vault=vault,
-        )
+        bundle = _build_report_bundle_for(report)
         disp = "attachment" if download else "inline"
         return HTMLResponse(
-            content=html_bytes.decode("utf-8"),
-            headers={"Content-Disposition": f'{disp}; filename="{report_html_filename(report)}"'},
+            content=bundle.html_bytes.decode("utf-8"),
+            headers={"Content-Disposition": f'{disp}; filename="{bundle.html_filename}"'},
         )
 
     @app.get("/api/v1/manager/dashboard")
@@ -1655,6 +1798,9 @@ def create_app(
 
         photo_quality = None
         evidence_before_url = ""
+        obs_visual_status: VisualValidationStatus = "aligned"
+        obs_requires_recapture = False
+        raw_photo = b""
         if photo is not None:
             raw_photo = await read_photo(photo, max_snapshot)
             try:
@@ -1664,11 +1810,25 @@ def create_app(
                     min_brightness=proto.globals.min_brightness,
                     max_brightness=proto.globals.max_brightness,
                 )
-                if photo_quality.is_acceptable:
-                    saved = vault.save_jpeg(f"{observation_id}_before", raw_photo)
-                    evidence_before_url = saved.relative_url
             except Exception as exc:  # noqa: BLE001
                 raise HTTPException(status_code=422, detail="Foto inválida. Usa una captura JPEG válida.") from exc
+            if not photo_quality.is_acceptable:
+                q_gate = build_alignment_payload(step=step, verdict="QUALITY", quality_issues=photo_quality.issues)
+                return JSONResponse(status_code=422, content={**q_gate, "detail": q_gate["rejection_reason"]})
+            if visual_service.enabled:
+                relevance = await check_relevance_for_step(
+                    raw_photo, step, room_code, (site_id, unit_id.strip().upper(), observation_id), proto
+                )
+                if relevance["verdict"] in ("QUALITY", "WRONG_OBJECT"):
+                    return JSONResponse(status_code=422, content={**relevance, "detail": relevance["rejection_reason"]})
+                if relevance["verdict"] == "UNAVAILABLE" and visual_service.remote_configured:
+                    raise HTTPException(503, relevance["message"])
+                if relevance["verdict"] in ("UNCERTAIN", "UNAVAILABLE"):
+                    obs_visual_status = "pending_visual_verification"
+                    obs_requires_recapture = True
+            if not obs_requires_recapture:
+                saved = vault.save_jpeg(f"{observation_id}_before", raw_photo)
+                evidence_before_url = saved.relative_url
 
         visual_assessment = None
         if evidence_before_url and visual_service.enabled:
@@ -1696,7 +1856,9 @@ def create_app(
             severity=step.severity,
             status="OPEN",
             summary=evaluation.summary,
-            evidence_pending="PHOTO" in step.required_evidence and not bool(evidence_before_url),
+            evidence_pending=("PHOTO" in step.required_evidence and not bool(evidence_before_url)) or obs_requires_recapture,
+            visual_validation_status=obs_visual_status,
+            requires_recapture=obs_requires_recapture,
             recommended_action=step.remediation_template,
             evidence_before_url=evidence_before_url,
             acoustic_classification=acoustic_classification,
@@ -1720,7 +1882,8 @@ def create_app(
                 i for i in storage.list_pending_outbox() if i.observation_id == observation_id
             ]
             if pending:
-                dispatcher.dispatch_item(pending[0])
+                target_dispatcher = demo_dispatcher if _is_demo_request(request) else dispatcher
+                target_dispatcher.dispatch_item(pending[0])
             stored = storage.get_observation(observation_id) or stored
             await hub.broadcast({"type": "observation.created", "observation": public_observation(stored.model_dump(), request)})
 
@@ -1757,15 +1920,20 @@ def create_app(
 
     @app.post("/api/v1/observations/{observation_id}/close")
     async def attach_closure_evidence(
+        request: Request,
         observation_id: str,
         closure_note: str = Form(default=""),
         photo: UploadFile = File(...),
-    ) -> dict[str, Any]:
+    ):
         """Adjunta foto posterior. NO cierra automáticamente ni libera la unidad."""
         proto = _require_protocols()
         existing = storage.get_observation(observation_id)
         if existing is None:
             raise HTTPException(status_code=404, detail="Observación no encontrada.")
+        if not cfg.development and existing.site_id != cfg.site_id:
+            raise HTTPException(status_code=403, detail="Obra no autorizada.")
+        if existing.status == "VERIFIED_CLOSED":
+            raise HTTPException(status_code=409, detail="La observación ya está cerrada por decisión humana.")
 
         raw_photo = await read_photo(photo, max_snapshot)
         try:
@@ -1775,31 +1943,73 @@ def create_app(
                 min_brightness=proto.globals.min_brightness,
                 max_brightness=proto.globals.max_brightness,
             )
-            # Una foto rechazada no ocupa el nombre inmutable de la evidencia.
-            # Cada foto aceptada conserva su propia identidad y permite nuevas verificaciones.
-            # Keep the temporary path short even with long Windows profile paths.
-            key = hashlib.sha256(observation_id.encode() + b"\0" + raw_photo).hexdigest()[:32]
-            saved = vault.save_jpeg(f"after_{key}", raw_photo) if quality.is_acceptable else None
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=422, detail="Foto de cierre inválida. Usa una captura JPEG válida.") from exc
 
+        step = find_step(proto, existing.room_code, existing.step_code)
+        alignment: dict[str, Any] | None = None
+        if not quality.is_acceptable and step is not None:
+            alignment = build_alignment_payload(step=step, verdict="QUALITY", quality_issues=quality.issues)
+        elif quality.is_acceptable and visual_service.enabled and step is not None:
+            alignment = await check_relevance_for_step(
+                raw_photo, step, existing.room_code, (existing.site_id, existing.unit_id, observation_id), proto
+            )
+            if alignment["verdict"] == "UNAVAILABLE" and visual_service.remote_configured:
+                raise HTTPException(503, alignment["message"])
+
+        semantic_rejected = alignment is not None and alignment["verdict"] in ("QUALITY", "WRONG_OBJECT", "UNCERTAIN", "UNAVAILABLE")
         verification = vlm_analyzer.verify_closure(
             closure_note=closure_note,
             photo_quality=quality,
             has_before_photo=bool(existing.evidence_before_url),
         )
-        if not quality.is_acceptable and verification.approved:
-            verification = verification.model_copy(update={
-                "approved": False, "confidence": 0.0,
-                "notes": "Foto posterior insuficiente; repite la captura."
-            })
+        if not quality.is_acceptable or semantic_rejected:
+            reason_note = (alignment or {}).get("rejection_reason") or "Foto posterior insuficiente o no corresponde al elemento; repite la captura."
+            if verification.approved:
+                verification = verification.model_copy(update={"approved": False, "confidence": 0.0, "notes": reason_note})
+            val_status = (
+                "pending_visual_verification"
+                if (alignment or {}).get("verdict") in ("UNCERTAIN", "UNAVAILABLE")
+                else "rejected_evidence"
+            )
+            updated = storage.update_observation_closure(
+                observation_id=observation_id,
+                new_status="REJECTED_CLOSURE",
+                review_status="PENDING_REVIEW",
+                evidence_after_url=existing.evidence_after_url,
+                closure_note=closure_note,
+                closed_at=None,
+                visual_validation_status=val_status,
+            )
+            assert updated is not None
+            unit_summary = storage.list_unit_summaries(unit_filter=updated.unit_id)
+            handover = unit_summary[0].handover_status if unit_summary else "READY_FOR_HANDOVER"
+            await hub.broadcast(
+                {"type": "observation.updated", "observation": public_observation(updated.model_dump(), request), "unit_handover_status": handover}
+            )
+            return JSONResponse(
+                status_code=422,
+                content={
+                    **(alignment or {"aligned": False, "rejection_reason": reason_note, "visual_validation_status": val_status}),
+                    "detail": reason_note,
+                    "verification": verification.model_dump(),
+                    "photo_quality": quality.model_dump(),
+                    "unit_handover_status": handover,
+                    "auto_closed": False,
+                    "observation": public_observation(updated.model_dump(), request),
+                },
+            )
+
+        key = hashlib.sha256(observation_id.encode() + b"\0" + raw_photo).hexdigest()[:32]
+        saved = vault.save_jpeg(f"after_{key}", raw_photo)
         updated = storage.update_observation_closure(
             observation_id=observation_id,
             new_status="CLOSURE_SUBMITTED" if verification.approved else "REJECTED_CLOSURE",
             review_status="CLOSURE_EVIDENCE_ATTACHED" if verification.approved else "PENDING_REVIEW",
-            evidence_after_url=saved.relative_url if saved else existing.evidence_after_url,
+            evidence_after_url=saved.relative_url if verification.approved else existing.evidence_after_url,
             closure_note=closure_note,
             closed_at=None,
+            visual_validation_status="aligned" if verification.approved else "rejected_evidence",
         )
         assert updated is not None
         unit_summary = storage.list_unit_summaries(unit_filter=updated.unit_id)
@@ -1807,7 +2017,7 @@ def create_app(
         await hub.broadcast(
             {
                 "type": "observation.updated",
-                "observation": updated.model_dump(),
+                "observation": public_observation(updated.model_dump(), request),
                 "unit_handover_status": handover,
             }
         )
@@ -1816,7 +2026,7 @@ def create_app(
             "photo_quality": quality.model_dump(),
             "unit_handover_status": handover,
             "auto_closed": False,
-            "observation": updated.model_dump(),
+            "observation": public_observation(updated.model_dump(), request),
         }
 
     @app.post("/api/v1/observations/{observation_id}/review")
@@ -1840,12 +2050,20 @@ def create_app(
                 status_code=403,
                 detail="Encabezado X-Actor-Role no autorizado para cerrar o reabrir hallazgos.",
             )
-        updated = storage.record_human_review(
-            observation_id=observation_id,
-            decision=payload.decision,
-            actor_id=payload.actor_id,
-            rationale=payload.rationale,
-        )
+        existing = storage.get_observation(observation_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Observación no encontrada.")
+        if not cfg.development and existing.site_id != cfg.site_id:
+            raise HTTPException(status_code=403, detail="Obra no autorizada.")
+        try:
+            updated = storage.record_human_review(
+                observation_id=observation_id,
+                decision=payload.decision,
+                actor_id=payload.actor_id,
+                rationale=payload.rationale,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         if updated is None:
             raise HTTPException(status_code=404, detail="Observación no encontrada.")
         unit_summary = storage.list_unit_summaries(unit_filter=updated.unit_id)
@@ -1884,6 +2102,65 @@ def create_app(
             "proposal": proposal.model_dump(),
             "decision": obs.remediation_decision,
         }
+
+    @app.post("/api/v1/reports/{report_id}/proposals/{observation_id}/send-telegram")
+    async def request_resolution(
+        request: Request, report_id: str, observation_id: str
+    ) -> dict[str, str]:
+        """Solicitud del encargado. No registra una decisión ni modifica el hallazgo."""
+        if _is_demo_request(request):
+            raise HTTPException(409, "Modo demo: envío externo a Telegram deshabilitado.")
+        report = storage.get_report(report_id)
+        if report is None or report.site_id != cfg.site_id:
+            raise HTTPException(404, "Informe fuera de esta obra.")
+        destination = _telegram_destination(report)
+        if (
+            cfg.offline_mode
+            or cfg.telegram_dry_run
+            or not destination
+            or not isinstance(channel, TelegramHttpChannel)
+            or not channel.is_enabled()
+        ):
+            raise HTTPException(409, "Telegram deshabilitado.")
+        if report.delivery_status != "ALERT_SENT" or report.telegram_destination != destination:
+            raise HTTPException(409, "Enviar primero el informe a este chat.")
+        finding = next((f for f in report.findings if f.get("observation_id") == observation_id), None)
+        if not finding or finding.get("review_status") == "CLOSED_BY_HUMAN":
+            raise HTTPException(409, "El informe no incluye ese hallazgo abierto.")
+
+        def validate() -> None:
+            assignment = storage.get_site_assignment(report.site_id)
+            obs = storage.get_observation(observation_id)
+            if (
+                not assignment
+                or not report.recipient_channel
+                or assignment.manager_channel != report.recipient_channel
+                or assignment.manager_name != report.recipient_name
+            ):
+                raise HTTPException(409, "Verificar el encargado y emitir un nuevo informe.")
+            if (
+                not obs
+                or obs.site_id != report.site_id
+                or obs.session_id != report.session_id
+                or obs.unit_id != report.unit_id
+                or obs.review_status == "CLOSED_BY_HUMAN"
+                or obs.status == "VERIFIED_CLOSED"
+                or obs.remediation_decision
+            ):
+                raise HTTPException(409, "Revisar estado o plan del hallazgo en Águila.")
+
+        validate()
+        reply = await get_remediation_options(observation_id, start_at=None)
+        caption, document = proposal_document(report, finding, reply["proposal"])
+        validate()
+        state = storage.proposal_delivery(report_id, observation_id, destination)
+        if state == "STALE":
+            raise HTTPException(409, "Verificar la entrega del informe.")
+        if state != "RESERVED":
+            return {"outcome": state, "duplicate": "yes"}
+        result = await asyncio.to_thread(channel.send_proposal, caption, document)
+        storage.proposal_delivery(report_id, observation_id, destination, result.outcome)
+        return {"outcome": result.outcome}
 
     @app.post("/api/v1/observations/{observation_id}/remediation/plan")
     async def choose_remediation_option(
