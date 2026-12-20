@@ -216,6 +216,7 @@ def test_admin_role_can_test_both_flows_while_roles_stay_restricted(tmp_path, mo
         obs_id = client.post(
             f"/api/v1/sessions/ses_rbac_roles/controls/{ctrl['instance_id']}/evaluate",
             data={"op_id": "op_rbac_1", "outcome": "OBSERVED", "inspector_text": "Hallazgo real."},
+            files={"photo": ("before.jpg", sharp, "image/jpeg")},
         ).json()["observation"]["observation_id"]
         assert client.post(
             f"/api/v1/observations/{obs_id}/review",
