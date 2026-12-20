@@ -127,6 +127,8 @@ class AppSettings:
     offline_mode: bool = True
     seed_on_startup: bool = True
     development: bool = False
+    # Atajos de acceso para la demo (AGUILA_DEMO_LOGIN=true). Apagado por defecto.
+    demo_login: bool = False
     # Solo para la muestra local aislada. No se carga desde la API ni el entorno.
     demo_at: datetime | None = None
     site_id: str = DEFAULT_SITE_ID
@@ -163,6 +165,7 @@ class AppSettings:
             frontend_dist_dir=Path(os.getenv("AGUILA_FRONTEND_DIST", "frontend/dist")),
             offline_mode=os.getenv("AGUILA_OFFLINE_MODE", "true").lower() == "true",
             development=os.getenv("AGUILA_ENV") == "development",
+            demo_login=os.getenv("AGUILA_DEMO_LOGIN", "false").strip().lower() == "true",
             site_id=os.getenv("AGUILA_SITE_ID", DEFAULT_SITE_ID),
             telegram_dry_run=os.getenv("TELEGRAM_DRY_RUN", "true").lower() == "true",
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
@@ -330,12 +333,15 @@ def create_app(
     hub = _WebSocketHub()
 
     app = FastAPI(
-        title="Águila 2.0 API Core (Rev. 3)", version="2.1.0", debug=False,
+        title="Águila 2.0 API Core (Rev. 3)",
+        version="2.1.0",
+        debug=False,
         docs_url="/docs" if cfg.development else None,
         redoc_url="/redoc" if cfg.development else None,
         openapi_url="/openapi.json" if cfg.development else None,
     )
-    install_access(app, cfg.development, cfg.site_id)
+    install_access(app, cfg.development, cfg.site_id, cfg.demo_login)
+
 
     def trusted_role(request: Request, x_actor_role: str | None = Header(default=None)):
         return x_actor_role if cfg.development else request.state.account["role"]
