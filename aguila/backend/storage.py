@@ -580,6 +580,19 @@ class AguilaV2Storage:
                 ),
             )
 
+    def lookup_report_request(self, session_id: str, operation_id: str) -> tuple[str, InspectionReportVersion] | None:
+        """Recover an emitted version before invoking an external agent on replay."""
+        with self._connect(read_only=True) as conn:
+            prior = conn.execute(
+                """SELECT request_hash, payload_json FROM report_requests
+                   JOIN inspection_reports USING(report_id)
+                   WHERE report_requests.session_id=? AND operation_id=?""",
+                (session_id, operation_id),
+            ).fetchone()
+        if prior is None:
+            return None
+        return prior["request_hash"], InspectionReportVersion.model_validate_json(prior["payload_json"])
+
     def save_report_version(
         self, report: InspectionReportVersion, operation_id: str, request_hash: str
     ) -> tuple[InspectionReportVersion, bool]:

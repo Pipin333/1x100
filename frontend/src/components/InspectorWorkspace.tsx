@@ -191,10 +191,28 @@ export function InspectorWorkspace({
   const [copilotTrace, setCopilotTrace] = useState<AgentTraceStep[]>([]);
   const [copilotLatencyMs, setCopilotLatencyMs] = useState<number | null>(null);
   const [thinkingStage, setThinkingStage] = useState(0);
+  const [serverStt, setServerStt] = useState(false);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaTimerRef = useRef<number | null>(null);
   const agentAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!online) {
+      setServerStt(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    void fetch("/api/v1/agent/status", {signal: controller.signal})
+      .then(async res => res.ok ? await res.json() : null)
+      .then(status => {
+        if (!controller.signal.aborted) setServerStt(status?.stt_configured === true);
+      })
+      .catch(() => { if (!controller.signal.aborted) setServerStt(false); })
+      .finally(() => window.clearTimeout(timer));
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [online]);
 
   useEffect(() => {
     if (!asking) {
@@ -423,7 +441,10 @@ export function InspectorWorkspace({
       captures.forEach((p, idx) => {
         fd.append("photos", p.blob, `control-${idx + 1}.jpg`);
       });
-      if (audioBlob) fd.append("audio", audioBlob, "voice.webm");
+      if (audioBlob) {
+        const extension = /mp4|m4a/.test(audioBlob.type) ? "mp4" : /ogg/.test(audioBlob.type) ? "ogg" : "webm";
+        fd.append("audio", audioBlob, `voice.${extension}`);
+      }
 
       const res = await fetch("/api/v1/agent/turn", {
         method: "POST",
@@ -436,6 +457,10 @@ export function InspectorWorkspace({
       }
       const data = await res.json();
       if (controller.signal.aborted || controller !== agentAbortRef.current) return true;
+      if (audioBlob && !data.transcript) {
+        setServerStt(false);
+        return false;
+      }
       if (hasCapture && !data.image_model) {
         setCopilotReply("Sin análisis visual. Reintenta o continúa con la inspección manual.");
         return true;
@@ -609,7 +634,7 @@ export function InspectorWorkspace({
     setCopilotNormNotice(null);
 
     if (
-      online &&
+      online && serverStt &&
       typeof MediaRecorder !== "undefined" &&
       navigator.mediaDevices?.getUserMedia
     ) {
@@ -641,7 +666,7 @@ export function InspectorWorkspace({
           void sendAgentTurn({ audioBlob: blob }).then((ok) => {
             if (!ok) {
               setCopilotReply(
-                "Sin respuesta del servidor de voz. Toca 'Hablar' nuevamente o usa las consultas rápidas."
+                "Transcripción remota no disponible. Toca 'Hablar' para usar el reconocimiento del navegador o usa las consultas rápidas."
               );
             }
           });
@@ -1293,7 +1318,7 @@ export function InspectorWorkspace({
                             >
                               <span className="norm-query-text" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                                 <Eye size={15} aria-hidden="true" />
-                                Consultar {acceptablePhotos.length > 1 ? `${acceptablePhotos.length} fotos` : "foto"} con Gemma
+                                Consultar {acceptablePhotos.length > 1 ? `${acceptablePhotos.length} fotos` : "foto"} con el agente visual
                               </span>
                               <span className="norm-query-tag">
                                 VLM

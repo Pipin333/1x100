@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ from typing import Any
 
 from fastapi import (
     FastAPI,
+    BackgroundTasks,
     File,
     Form,
     Header,
@@ -34,6 +36,8 @@ from pydantic import BaseModel, Field
 from aguila.backend.access import install_access
 
 from aguila.backend.agent import ConversationalAgentService
+from aguila.backend.foundry import FoundryClient
+from aguila.backend.report_agent import ReportAgentService
 from aguila.backend.dashboard import build_manager_dashboard
 from aguila.backend.visual_evidence import VisualEvidenceService, check_chat_photo, clean_image, unavailable
 from aguila.domain.visual_policy import normative_blockers
@@ -77,6 +81,7 @@ from aguila.domain.models import (
     InspectionProtocolsConfig,
     InspectionPlan,
     InspectionReportVersion,
+    ReportRenderSnapshot,
     InspectionSession,
     ObservationRecord,
     NormativeReviewDecision,
@@ -296,10 +301,12 @@ def create_app(
         offline_mode=cfg.offline_mode,
     )
     vlm_analyzer: VlmAnalyzer = analyzer or DeterministicOfflineAnalyzer()
-    visual_service = VisualEvidenceService()
+    foundry = FoundryClient.from_env()
+    visual_service = VisualEvidenceService(foundry=foundry)
+    report_agent = ReportAgentService(foundry)
     scorer = SubcontractorReliabilityScorer()
     normative_catalog = NormativeCatalog.from_migrations_dir(Path("supabase/migrations"))
-    agent_service = ConversationalAgentService(catalog=normative_catalog)
+    agent_service = ConversationalAgentService(catalog=normative_catalog, foundry=foundry)
     # Entrecruce normativo por paso: si falta o es inválido, la inspección sigue sin él.
     checks_res = load_normative_checks(cfg.normative_checks_path)
     normative_checks_cfg = checks_res.value
@@ -324,9 +331,10 @@ def create_app(
             # Demo: fines de semana cuentan como día hábil. Despliegue real: jornada del YAML.
             demo_dias_habiles=cfg.development
             and os.getenv("AGUILA_DEMO_DIAS_HABILES", "true").lower() == "true",
-        )
+        ), foundry=foundry,
     )
     hub = _WebSocketHub()
+    active_report_dispatches: set[str] = set()
 
     app = FastAPI(
         title="Águila 2.0 API Core (Rev. 3)", version="2.1.0", debug=False,
@@ -398,7 +406,7 @@ def create_app(
             "omitted_controls": omitted,
             "controls": [c.model_dump() for c in controls],
             "observations": [public_observation(o.model_dump(), request) for o in observations],
-            "reports": [r.model_dump() for r in reports],
+            "reports": [r.public_payload() for r in reports],
         }
 
     def _telegram_status_summary() -> dict[str, Any]:
@@ -417,16 +425,16 @@ def create_app(
             ),
         }
 
-    def _build_report_bundle_for(report: InspectionReportVersion) -> RenderedReportBundle:
-        controls = storage.list_control_instances(report.session_id)
-        observations = storage.list_observations(session_id=report.session_id, include_seed=False)
-        assignment = storage.get_site_assignment(report.site_id)
+    def _report_render_snapshot(
+        site_id: str, unit_id: str, controls: list[ControlInstance], observations: list[ObservationRecord],
+    ) -> ReportRenderSnapshot:
+        assignment = storage.get_site_assignment(site_id)
         site_name = (
             assignment.site_name
             if assignment
-            else (protocols.project_name if protocols else report.site_id)
+            else (protocols.project_name if protocols else site_id)
         )
-        unit_summaries = storage.list_unit_summaries(unit_filter=report.unit_id)
+        unit_summaries = storage.list_unit_summaries(unit_filter=unit_id)
         has_open_crit = any(
             o.severity == "CRITICAL" and o.status != "VERIFIED_CLOSED"
             for o in observations
@@ -436,15 +444,20 @@ def create_app(
             if unit_summaries and not has_open_crit
             else ("BLOCKED_FOR_HANDOVER" if has_open_crit else "READY_FOR_HANDOVER")
         )
+        return ReportRenderSnapshot(
+            site_name=site_name, handover_status=handover, controls=controls,
+            observations=[o.model_copy(update={"remediation_decision": None}) for o in observations],
+        )
+
+    def _build_report_bundle_for(report: InspectionReportVersion) -> RenderedReportBundle:
+        snapshot = report.render_snapshot or _report_render_snapshot(
+            report.site_id, report.unit_id, storage.list_control_instances(report.session_id),
+            storage.list_observations(session_id=report.session_id, include_seed=False),
+        )
         return build_report_bundle(
-            report=report,
-            site_name=site_name,
-            protocols=protocols,
-            contracts=contracts,
-            controls=controls,
-            observations=observations,
-            handover_status=handover,
-            vault=vault,
+            report=report, site_name=snapshot.site_name, protocols=protocols, contracts=contracts,
+            controls=snapshot.controls, observations=snapshot.observations,
+            handover_status=snapshot.handover_status, vault=vault,
         )
 
     async def _dispatch_report_via_channel(
@@ -494,6 +507,19 @@ def create_app(
                 report = updated
         return report, res
 
+    async def _dispatch_created_report(report: InspectionReportVersion) -> None:
+        try:
+            current = storage.get_report(report.report_id)
+            if current is None or current.delivery_status != "PENDING_DISPATCH":
+                return
+            updated, _ = await _dispatch_report_via_channel(current)
+            await hub.broadcast({"type": "report.updated", "report": updated.public_payload()})
+        except Exception as exc:
+            logging.getLogger("aguila.report").warning("report_dispatch_failed: %s", type(exc).__name__)
+            storage.update_report_delivery(report.report_id, "DELIVERY_FAILED")
+        finally:
+            active_report_dispatches.discard(report.report_id)
+
     # --- Salud, protocolos y contratos ---
 
     @app.get("/api/v1/health")
@@ -526,7 +552,7 @@ def create_app(
             "telegram_status": tg_state,
             "vlm_mode": (
                 "VISUAL_REMOTE_CONFIGURED"
-                if visual_service.enabled and visual_service.url and visual_service.model
+                if visual_service.enabled and visual_service.remote_configured
                 else "VISUAL_REMOTE_UNAVAILABLE"
                 if visual_service.enabled
                 else "OFFLINE_DETERMINISTIC"
@@ -865,10 +891,15 @@ def create_app(
         rejected = []
         if visual_service.enabled and (photo_bytes or extra_photo_bytes):
             retained = []
-            for index, raw in enumerate(([photo_bytes] if photo_bytes else []) + extra_photo_bytes, 1):
-                review = await check_relevance(raw, inst, step, proto)
+            captures = ([photo_bytes] if photo_bytes else []) + extra_photo_bytes
+            if foundry is not None:
+                # Independent reads preserve input order and bound the control's wall-clock budget.
+                reviews = await asyncio.gather(*(check_relevance(raw, inst, step, proto) for raw in captures))
+            else:
+                reviews = [await check_relevance(raw, inst, step, proto) for raw in captures]
+            for index, (raw, review) in enumerate(zip(captures, reviews), 1):
                 photo_reviews.append({"index": index, **review})
-                if (review["verdict"] == "UNAVAILABLE" and visual_service.url and visual_service.model
+                if (review["verdict"] == "UNAVAILABLE" and visual_service.remote_configured
                         and outcome != "OBSERVED" and not (outcome == "INCOMPLETE" and inspector_text.strip())):
                     # No confirmar la operación local ni perder el lote cuando el nodo falla.
                     raise HTTPException(503, review["message"])
@@ -1324,6 +1355,7 @@ def create_app(
     @app.post("/api/v1/sessions/{session_id}/reports")
     async def create_session_report(
         request: Request,
+        background_tasks: BackgroundTasks,
         session_id: str,
         req: CreateReportRequest | None = None,
     ) -> JSONResponse:
@@ -1439,16 +1471,37 @@ def create_app(
         # Clientes anteriores sin op_id: reutilizar la misma versión si el contenido no cambió.
         content = report.model_dump_json(exclude={"created_at", "report_id", "version_no"})
         key = options.op_id or "legacy:" + hashlib.sha256(content.encode()).hexdigest()
+        prior = storage.lookup_report_request(session_id, key)
+        if prior:
+            if prior[0] != request_hash:
+                raise HTTPException(409, "La operación corresponde a otra solicitud.")
+            return JSONResponse(status_code=200, content=prior[1].public_payload())
+        report.render_snapshot = _report_render_snapshot(session.site_id, session.unit_id, controls, observations)
+        if foundry is not None:
+            report.organization = await report_agent.organize(report, controls, observations)
+            findings_rank = {oid: i for i, oid in enumerate(report.organization.ordered_observation_ids)}
+            pending_rank = {iid: i for i, iid in enumerate(report.organization.ordered_pending_ids)}
+            report.findings.sort(key=lambda item: findings_rank.get(str(item["observation_id"]), len(findings_rank)))
+            report.omitted_controls.sort(key=lambda item: pending_rank.get(str(item["instance_id"]), len(pending_rank)))
+        async_delivery = (
+            foundry is not None and assignment is not None and not cfg.offline_mode
+            and isinstance(channel, TelegramHttpChannel) and channel.is_enabled()
+        )
+        if async_delivery:
+            report.delivery_status = "PENDING_DISPATCH"
         try:
             report, created = storage.save_report_version(report, key, request_hash)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         if not created:
-            return JSONResponse(status_code=200, content=report.model_dump())
-        if assignment is not None:
+            return JSONResponse(status_code=200, content=report.public_payload())
+        if async_delivery:
+            active_report_dispatches.add(report.report_id)
+            background_tasks.add_task(_dispatch_created_report, report)
+        elif assignment is not None:
             report, _ = await _dispatch_report_via_channel(report, force_send=False)
-        await hub.broadcast({"type": "report.created", "report": report.model_dump()})
-        return JSONResponse(status_code=201, content=report.model_dump())
+        await hub.broadcast({"type": "report.created", "report": report.public_payload()})
+        return JSONResponse(status_code=201, content=report.public_payload())
 
     @app.post("/api/v1/reports/{report_id}/send-telegram")
     async def send_report_telegram(report_id: str) -> dict[str, Any]:
@@ -1458,8 +1511,14 @@ def create_app(
             raise HTTPException(status_code=404, detail="Informe no encontrado.")
         if not cfg.development and report.site_id != cfg.site_id:
             raise HTTPException(status_code=403, detail="Obra no autorizada.")
-        updated_report, res = await _dispatch_report_via_channel(report, force_send=True)
-        await hub.broadcast({"type": "report.updated", "report": updated_report.model_dump()})
+        if report_id in active_report_dispatches:
+            raise HTTPException(409, "El envío del informe está en curso.")
+        active_report_dispatches.add(report_id)
+        try:
+            updated_report, res = await _dispatch_report_via_channel(report, force_send=True)
+        finally:
+            active_report_dispatches.discard(report_id)
+        await hub.broadcast({"type": "report.updated", "report": updated_report.public_payload()})
         return {
             "report_id": updated_report.report_id,
             "delivery_status": updated_report.delivery_status,
@@ -1468,7 +1527,7 @@ def create_app(
             "error": res.error if res else None,
             "latency_ms": round(res.latency_ms, 1) if res else 0.0,
             "sent_parts": list(res.sent_parts) if res else [],
-            "report": updated_report.model_dump(),
+            "report": updated_report.public_payload(),
         }
 
     @app.get("/api/v1/reports/{report_id}/export")
@@ -1539,7 +1598,7 @@ def create_app(
             "normative_pending_count": len(normative_pending),
             "reports_count": len(reports),
             "pending_review_count": len(pending_review),
-            "reports": [r.model_dump() for r in reports],
+            "reports": [r.public_payload() for r in reports],
             "pending_observations": [o.model_dump() for o in pending_review],
         }
 
@@ -1936,7 +1995,8 @@ def create_app(
     async def get_agent_status() -> dict[str, Any]:
         return {
             **agent_service.status(),
-            "image_model": visual_service.model if visual_service.enabled and visual_service.url else None,
+            "image_model": visual_service.model if visual_service.enabled and visual_service.remote_configured else None,
+            "report_agent": foundry.agent_label("report") if foundry and foundry.configured else None,
         }
 
     @app.post("/api/v1/agent/turn")
@@ -1996,7 +2056,7 @@ def create_app(
         if uploaded_photos:
             if not instance_id or active is None or active.instance_id != instance_id:
                 raise HTTPException(422, "La foto requiere el control exacto de la visita.")
-            if not (visual_service.enabled and visual_service.model and visual_service.url):
+            if not (visual_service.enabled and visual_service.remote_configured):
                 raise HTTPException(503, "Visión no habilitada. No se envió la foto al modelo.")
             raw_photos: list[bytes] = []
             for p_file in uploaded_photos:

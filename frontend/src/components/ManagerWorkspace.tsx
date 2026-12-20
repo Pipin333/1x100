@@ -1170,6 +1170,11 @@ export function ManagerWorkspace({
                       </div>
                     </div>
 
+                    {rep.organization && (
+                      <div className="muted-text" style={{ marginTop: 8 }}>
+                        Orden de prioridades: {rep.organization.agent_version ?? "motor determinista local"}.
+                      </div>
+                    )}
                     <div className="metrics-grid" style={{ marginTop: 12 }}>
                       <div className="metric-box">
                         <div className="metric-val">
