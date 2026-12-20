@@ -47,7 +47,12 @@ export interface NormativeMeasureSpec {
   comparator: "min" | "max" | "target" | "range";
   limit: number;
   limit_max?: number | null;
+  /** Ancho del tramo "en el límite" (±). 0: solo dos tramos. */
+  margen?: number;
 }
+
+/** Respuesta de un toque: bajo / medio (en el límite) / sobre, o Sí/No en valor fijo. */
+export type NormativeTramo = "bajo" | "medio" | "sobre" | "si" | "no";
 
 /** Regla del catálogo que se contrasta en un paso (examen normativo de referencia). */
 export interface NormativeCheckDef {
@@ -75,13 +80,24 @@ export interface NormativeCheckResult {
   outcome: NormativeOutcome;
   outcome_label: string;
   motivo: string;
-  measures: Array<NormativeMeasureSpec & { value: number | null; ok: boolean | null; detail: string }>;
+  measures: Array<NormativeMeasureSpec & {
+    value: number | null;
+    tramo?: NormativeTramo | null;
+    ok: boolean | null;
+    detail: string;
+  }>;
   is_suggestion: boolean;
   is_draft: boolean;
 }
 
-/** Lo que el inspector informa por regla: si aplica y sus medidas (texto tal como lo escribió). */
-export type NormativeInputs = Record<string, { aplica: boolean; valores: Record<string, string> }>;
+/**
+ * Lo que el inspector informa por regla: si aplica, sus medidas (texto tal como
+ * lo escribió) y el tramo elegido con un toque. Una cifra escrita manda sobre el tramo.
+ */
+export type NormativeInputs = Record<
+  string,
+  { aplica: boolean; valores: Record<string, string>; tramos?: Record<string, NormativeTramo> }
+>;
 
 export interface NormativeExamEnvelope {
   label: string;
@@ -120,6 +136,18 @@ export interface ControlInstance {
   evidence_urls: Record<string, string>;
   deferred_reason: string;
   normative_checks?: NormativeCheckResult[];
+  acoustic_check?: TapCheck | null;
+}
+
+/** Golpe comparado con la referencia y decisión del inspector (sugerencia, no dictamen). */
+export interface TapCheck {
+  comparison: "SIMILAR" | "DIFFERENT" | "NO_REFERENCE";
+  comparison_text: string;
+  inspector_decision: "ACCEPTED" | "REJECTED" | null;
+  decision_text: string;
+  reference_id?: string | null;
+  audio_url?: string;
+  recorded_at?: string;
 }
 
 export interface SessionMetrics {
@@ -152,6 +180,7 @@ export interface Observation {
   acoustic_classification: string | null;
   local_comparison?: "SIMILAR" | "DIFFERENT" | "NO_REFERENCE" | null;
   reference_id?: string | null;
+  tap_decision?: "ACCEPTED" | "REJECTED" | null;
   evidence_before_url: string;
   evidence_after_url: string;
   evidence_pending: boolean;
@@ -215,6 +244,7 @@ export interface ReportVersion {
     contract_code: string | null;
     clause_ref: string | null;
     normative_checks?: NormativeCheckResult[];
+    tap_check?: (TapCheck & { instance_id: string }) | null;
   }>;
   scope_limitation_note: string;
   delivery_status: string;
@@ -230,6 +260,15 @@ export interface ReportVersion {
   }>;
   normative_summary?: Partial<Record<NormativeOutcome, number>>;
   normative_notice?: string | null;
+  acoustic_exam?: Array<TapCheck & {
+    instance_id: string;
+    room_code: string;
+    room_label?: string | null;
+    step_code: string;
+    title: string;
+    control_state: string;
+  }>;
+  acoustic_notice?: string | null;
 }
 
 export interface DashboardUnitCard {

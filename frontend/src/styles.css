@@ -2926,6 +2926,23 @@ label:focus-within {
   gap: 4px;
   margin: 8px 0;
 }
+.norm-measure-label {
+  font-weight: 600;
+}
+/* Tramos de un toque: 2 o 3 botones en una fila, grandes para usar con guantes. */
+.chips-grid.norm-tramos {
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  margin-bottom: 0;
+}
+.chips-grid.norm-tramos .chip-btn {
+  min-height: 48px;
+}
+.chips-grid.norm-tramos .chip-btn:last-child:nth-child(odd) {
+  grid-column: auto;
+}
+.norm-measure .btn-ghost {
+  align-self: flex-start;
+}
 .norm-measure input {
   min-height: 48px;
   font-size: 1.1rem;
@@ -2963,4 +2980,27 @@ label:focus-within {
 .banner.obra-context {
   flex-direction: column;
   font-weight: 500;
+}
+
+/* Decisión del inspector sobre la sugerencia del golpe */
+.tap-decision {
+  margin-top: 8px;
+}
+
+.tap-decision-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tap-decision-buttons .btn {
+  min-height: 48px;
+  flex: 1 1 140px;
+}
+
+.tap-report-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
 }
