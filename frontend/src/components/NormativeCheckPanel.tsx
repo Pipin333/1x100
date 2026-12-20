@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Scale } from "lucide-react";
-import { evaluateStep, outcomeBadgeClass, tramoOptions } from "../lib/normativeCheck";
+import { ChevronDown, ChevronUp, Scale } from "lucide-react";
+import { evaluateStep, measurementBlocker, normativeVerificationComplete, outcomeBadgeClass, tramoOptions } from "../lib/normativeCheck";
 import { confirmNoEscape, escapeRules, splitBedroomRules, VISIBLE_ELEMENT_LABELS, type VisibleElement } from "../lib/bedroomVisualGuide";
 import type { NormativeCheckDef, NormativeCheckResult, NormativeInputs, NormativeTramo } from "../types";
 
@@ -11,6 +11,8 @@ interface NormativeCheckPanelProps {
   onChange: (next: NormativeInputs) => void;
   bedroom?: boolean;
   visualElements?: VisibleElement[];
+  requiresPhoto?: boolean;
+  inspectionConfirmed?: boolean;
 }
 
 /**
@@ -19,10 +21,23 @@ interface NormativeCheckPanelProps {
  * la sugerencia (cumple / no cumple / requiere revisión). No es dictamen: el
  * encargado la confirma o la descarta en su bandeja.
  */
-export function NormativeCheckPanel({ defs, inputs, notice, onChange, bedroom, visualElements = [] }: NormativeCheckPanelProps) {
+export function NormativeCheckPanel({
+  defs, inputs, notice, onChange, bedroom, visualElements = [],
+  requiresPhoto = false, inspectionConfirmed = false,
+}: NormativeCheckPanelProps) {
   const [typing, setTyping] = useState<Record<string, boolean>>({});
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   if (!defs.length) return null;
   const results = evaluateStep(defs, inputs);
+  const blocker = measurementBlocker(results, requiresPhoto);
+  const verified = !blocker && normativeVerificationComplete(results);
+  const recorded = inspectionConfirmed && !blocker;
+  const open = manualOpen ?? (!verified && !recorded && visualElements.length > 0);
+  let status = "Referencia";
+  if (verified) status = "Verificado ✓";
+  else if (blocker) status = "Por completar";
+  else if (recorded) status = "Revisión registrada";
+  else if (defs.some(def => def.measures.length > 0)) status = "Medidas listas";
   const anyFail = results.some((r) => r.outcome === "NO_CUMPLE");
 
   function update(ruleId: string, patch: Partial<NormativeInputs[string]>) {
@@ -131,49 +146,61 @@ export function NormativeCheckPanel({ defs, inputs, notice, onChange, bedroom, v
   }).length;
 
   return (
-    <section className="norm-panel" aria-labelledby="norm-panel-title">
-      <h3 id="norm-panel-title" className="norm-panel-title">
-        <Scale size={18} aria-hidden="true" />
-        Verificación normativa
-        <span className="badge neutral">Examen de referencia</span>
-      </h3>
-      {notice && <p className="norm-notice">{notice}</p>}
-      {guided && (
-        <div className="norm-visual-guidance" role="status">
-          <strong>Elemento identificado: {visualElements.map(element => VISIBLE_ELEMENT_LABELS[element]).join(", ")}</strong>
-          <p>Revisa primero los criterios de la foto. Las demás verificaciones siguen disponibles para completar el control.</p>
-          {visualElements.includes("WINDOW") && <p>Comprueba personalmente apertura, cierre y ajuste de la ventana.</p>}
-          {visualElements.includes("DOOR") && <p>Comprueba personalmente apertura, cierre y ajuste de la puerta.</p>}
-        </div>
-      )}
-      {paintFirst && focused.map(renderRule)}
-      {escape.length > 0 && (
-        <div className="norm-visual-guidance">
-          <p>Las reglas de escape solo aplican si hay una puerta o vano de escape en este control.</p>
-          <button type="button" className="btn btn-ghost norm-confirm-escape" disabled={escapeConfirmed}
-            onClick={() => onChange(confirmNoEscape(defs, inputs))}>
-            {escapeConfirmed ? "Reglas de escape: No aplica confirmado" : "Confirmo que no hay puerta ni vano de escape"}
-          </button>
-        </div>
-      )}
-      {guided ? (
-        <>
-          {!paintFirst && focused.map(renderRule)}
-          {remaining.length > 0 && (
-            <details className="norm-other-checks">
-              <summary>Otras verificaciones ({remainingPending} por completar)</summary>
-              {remaining.map(renderRule)}
-            </details>
-          )}
-        </>
-      ) : defs.map(renderRule)}
+    <details className="norm-optional ag-norm-disclosure" open={open}>
+      <summary className="ag-norm-summary" onClick={(event) => {
+        event.preventDefault();
+        setManualOpen(!open);
+      }}>
+        <span>{blocker ? "Verificación normativa y tramos" : "Criterios normativos y tramos"}</span>
+        <span className="ag-norm-status">
+          <span className={`badge ${verified ? "ok" : blocker ? "warn" : "neutral"}`}>{status}</span>
+          {open ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+        </span>
+      </summary>
+      <section className="norm-panel" aria-labelledby="norm-panel-title">
+        <h3 id="norm-panel-title" className="norm-panel-title">
+          <Scale size={18} aria-hidden="true" />
+          Verificación normativa
+          <span className="badge neutral">Examen de referencia</span>
+        </h3>
+        {notice && <p className="norm-notice">{notice}</p>}
+        {guided && (
+          <div className="norm-visual-guidance" role="status">
+            <strong>Elemento identificado: {visualElements.map(element => VISIBLE_ELEMENT_LABELS[element]).join(", ")}</strong>
+            <p>Revisa primero los criterios de la foto. Las demás verificaciones siguen disponibles para completar el control.</p>
+            {visualElements.includes("WINDOW") && <p>Comprueba personalmente apertura, cierre y ajuste de la ventana.</p>}
+            {visualElements.includes("DOOR") && <p>Comprueba personalmente apertura, cierre y ajuste de la puerta.</p>}
+          </div>
+        )}
+        {paintFirst && focused.map(renderRule)}
+        {escape.length > 0 && (
+          <div className="norm-visual-guidance">
+            <p>Las reglas de escape solo aplican si hay una puerta o vano de escape en este control.</p>
+            <button type="button" className="btn btn-ghost norm-confirm-escape" disabled={escapeConfirmed}
+              onClick={() => onChange(confirmNoEscape(defs, inputs))}>
+              {escapeConfirmed ? "Reglas de escape: No aplica confirmado" : "Confirmo que no hay puerta ni vano de escape"}
+            </button>
+          </div>
+        )}
+        {guided ? (
+          <>
+            {!paintFirst && focused.map(renderRule)}
+            {remaining.length > 0 && (
+              <details className="norm-other-checks">
+                <summary>Otras verificaciones ({remainingPending} por completar)</summary>
+                {remaining.map(renderRule)}
+              </details>
+            )}
+          </>
+        ) : defs.map(renderRule)}
 
-      {anyFail && (
-        <div className="banner warn" role="status">
-          La medición sugiere que no cumple. Si lo confirmas en terreno, marca el control como Observado.
-        </div>
-      )}
-    </section>
+        {anyFail && (
+          <div className="banner warn" role="status">
+            La medición sugiere que no cumple. Si lo confirmas en terreno, marca el control como Observado.
+          </div>
+        )}
+      </section>
+    </details>
   );
 }
 

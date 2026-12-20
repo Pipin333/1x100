@@ -3418,6 +3418,13 @@ button.ag-tracker-block:hover {
   cursor: pointer;
 }
 
+.ag-norm-status {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
 .ag-decision-dock {
   margin-top: var(--space-3);
   padding: var(--space-3);

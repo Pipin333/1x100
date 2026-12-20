@@ -1030,36 +1030,17 @@ export function InspectorWorkspace({
                       </div>
 
                       {defs.length > 0 && (
-                        <details className="norm-optional ag-norm-disclosure" open={visualElements.length > 0 || undefined}>
-                          <summary className="ag-norm-summary">
-                            <span>
-                              {blocker ? "Verificación normativa y tramos" : "Criterios normativos y tramos"}
-                            </span>
-                            <span
-                              className={`badge ${
-                                blocker
-                                  ? "warn"
-                                  : defs.some((d) => d.measures.length > 0)
-                                    ? "ok"
-                                    : "neutral"
-                              }`}
-                            >
-                              {blocker
-                                ? "Por completar"
-                                : defs.some((d) => d.measures.length > 0)
-                                  ? "Listo"
-                                  : "Referencia"}
-                            </span>
-                          </summary>
-                          <NormativeCheckPanel
-                            defs={defs}
-                            inputs={normativeInputs}
-                            notice={protocols?.normative_exam?.notice ?? null}
-                            onChange={onNormativeInputsChange}
-                            bedroom={bedroom}
-                            visualElements={visualElements}
-                          />
-                        </details>
+                        <NormativeCheckPanel
+                          key={activeCtrl.instance_id}
+                          defs={defs}
+                          inputs={normativeInputs}
+                          notice={protocols?.normative_exam?.notice ?? null}
+                          onChange={onNormativeInputsChange}
+                          bedroom={bedroom}
+                          visualElements={visualElements}
+                          requiresPhoto={activeCtrl.required_evidence.includes("PHOTO")}
+                          inspectionConfirmed={activeCtrl.control_state === "CONFORMANT" && !!activeCtrl.normative_checks?.length}
+                        />
                       )}
 
                       <div className="ag-task-surface">

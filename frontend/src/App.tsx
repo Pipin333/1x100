@@ -28,7 +28,7 @@ import { processAndCheckPhoto, type ClientPhotoCheck } from "./lib/photoCheck";
 import { parseVisualAlignmentResponse, formatVisualRejectionAlert, type VisualAlignmentResult } from "./lib/visualGate";
 import { reviewElements, VISIBLE_ELEMENT_LABELS } from "./lib/bedroomVisualGuide";
 import { speakSpanish, stopSpeaking } from "./lib/voice";
-import { evaluateStep, measurementBlocker, serializeInputs } from "./lib/normativeCheck";
+import { evaluateStep, measurementBlocker, restoreNormativeInputs, serializeInputs } from "./lib/normativeCheck";
 import type {
   NormativeInputs,
   ControlInstance,
@@ -110,7 +110,7 @@ export default function App({
   const [physicalConfirmed, setPhysicalConfirmed] = useState(false);
   const [tapCapture, setTapCapture] = useState<TapCaptureResult | null>(null);
   const [photoChecks, setPhotoChecks] = useState<ClientPhotoCheck[]>([]);
-  const [normativeInputs, setNormativeInputs] = useState<NormativeInputs>({});
+  const [normativeDrafts, setNormativeDrafts] = useState<Record<string, NormativeInputs>>({});
   const [recording, setRecording] = useState(false);
   const [recordingSecondsLeft, setRecordingSecondsLeft] = useState<number | null>(null);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
@@ -147,7 +147,6 @@ export default function App({
     setInspectorText("");
     setReasonText("");
     setPhysicalConfirmed(false);
-    setNormativeInputs({});
   }
 
   function handleSelectRole(nextRole: AppRole) {
@@ -559,6 +558,7 @@ export default function App({
       return;
     }
     resetCaptureDraft();
+    setNormativeDrafts({});
     setSelectedInstanceId(null);
     setSession(snap);
     setOps(await listOps());
@@ -642,6 +642,15 @@ export default function App({
     }
     return session.next_control ?? null;
   }, [session, selectedInstanceId]);
+
+  const normativeInputs = activeCtrl
+    ? normativeDrafts[activeCtrl.instance_id] ?? restoreNormativeInputs(activeCtrl.normative_checks ?? [])
+    : {};
+
+  function setNormativeInputs(next: NormativeInputs) {
+    if (!activeCtrl) return;
+    setNormativeDrafts(prev => ({ ...prev, [activeCtrl.instance_id]: next }));
+  }
 
   async function submitControlAction(
     outcome: "CONFORMANT" | "OBSERVED" | "INCOMPLETE" | "DEFERRED" | "NOT_APPLICABLE"
@@ -803,6 +812,14 @@ export default function App({
     }
 
     setSession(updatedSnap);
+    if (outcome !== "DEFERRED") {
+      setNormativeDrafts(prev => {
+        if (!(ctrl.instance_id in prev)) return prev;
+        const next = { ...prev };
+        delete next[ctrl.instance_id];
+        return next;
+      });
+    }
     // El golpe ya quedó en la cola de envío: el borrador local ya no hace falta.
     if (tapCapture) await clearTapDraft(ctrl.instance_id).catch(() => undefined);
     // Permitir continuar recorriendo la obra sin señal aunque lo capturado
@@ -1379,6 +1396,7 @@ export default function App({
             onStartSession={startSession}
             onClearSession={() => {
               resetCaptureDraft();
+              setNormativeDrafts({});
               setSelectedInstanceId(null);
               setSession(null);
             }}

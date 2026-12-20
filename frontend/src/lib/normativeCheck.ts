@@ -215,6 +215,30 @@ export function evaluateStep(defs: NormativeCheckDef[], inputs: NormativeInputs)
   return defs.map((d) => evaluateRule(d, inputs[d.rule_id]));
 }
 
+/** Recupera las medidas y la aplicabilidad registradas en el snapshot del control. */
+export function restoreNormativeInputs(checks: NormativeCheckResult[]): NormativeInputs {
+  const inputs: NormativeInputs = {};
+  for (const check of checks) {
+    const valores: Record<string, string> = {};
+    const tramos: Record<string, NormativeTramo> = {};
+    for (const measure of check.measures) {
+      if (measure.value != null) {
+        valores[measure.key] = measure.value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
+      } else if (measure.tramo) {
+        tramos[measure.key] = measure.tramo;
+      }
+    }
+    inputs[check.rule_id] = { aplica: check.outcome !== "NO_APLICA", valores, tramos };
+  }
+  return inputs;
+}
+
+/** Las reglas de referencia pendientes y las exclusiones totales no equivalen a cumplimiento. */
+export function normativeVerificationComplete(results: NormativeCheckResult[]): boolean {
+  return results.some(result => result.outcome === "CUMPLE") &&
+    results.every(result => result.outcome === "CUMPLE" || result.outcome === "NO_APLICA");
+}
+
 /** Convierte lo escrito por el inspector al JSON que espera el backend. */
 export function serializeInputs(defs: NormativeCheckDef[], inputs: NormativeInputs): string {
   const out: Record<
