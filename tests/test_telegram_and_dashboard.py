@@ -85,7 +85,7 @@ def test_telegram_report_dispatch_idempotency_and_html_export(tmp_path: Path) ->
         assert any(m == "sendMessage" for m, _ in calls)
         calls.clear()
 
-        # Emite informe -> envía tarjeta PNG + ficha HTML + documento + foto evidencia.
+        # Emite informe -> una sola tarjeta PNG, con acceso al informe HTML.
         rep = client.post(
             "/api/v1/sessions/ses_tg_402/reports",
             json={"op_id": "op_tg_rep_1", "actor_id": "Felipe Riquelme"},
@@ -94,12 +94,21 @@ def test_telegram_report_dispatch_idempotency_and_html_export(tmp_path: Path) ->
         body = rep.json()
         assert body["delivery_status"] == "ALERT_SENT"
         methods = [m for m, _ in calls]
-        assert methods[:3] == ["sendPhoto", "sendMessage", "sendDocument"]
-        assert methods[-1] == "sendPhoto"
-        msg_payload = calls[1][1].decode("utf-8", errors="ignore")
-        assert "Felipe Riquelme" in msg_payload
+        assert methods == ["sendPhoto"]
+        payload = calls[0][1]
+        msg_payload = payload.decode("utf-8", errors="ignore")
         assert "DEPTO-402" in msg_payload
-        assert "Abrir Dashboard en" in msg_payload
+        assert "1 hallazgo" in msg_payload
+        assert "1 hallazgos" not in msg_payload
+        assert "Ver informe completo" in msg_payload
+        assert f"/api/v1/reports/{body['report_id']}/export" in msg_payload
+        assert "Informe ejecutivo completo" not in msg_payload
+        # La tarjeta es vertical/compacta y se envía como PNG, no como álbum.
+        png_start = payload.index(b"\x89PNG\r\n\x1a\n")
+        with Image.open(io.BytesIO(payload[png_start:])) as card:
+            assert card.format == "PNG"
+            assert card.width == 840
+            assert card.height < 1200
 
         # Replay idempotente con mismo op_id NO vuelve a disparar Telegram.
         calls_before = len(calls)
@@ -114,7 +123,8 @@ def test_telegram_report_dispatch_idempotency_and_html_export(tmp_path: Path) ->
         resend = client.post(f"/api/v1/reports/{body['report_id']}/send-telegram")
         assert resend.status_code == 200
         assert resend.json()["outcome"] == "PROVIDER_ACCEPTED"
-        assert "html_report" in resend.json()["sent_parts"]
+        assert resend.json()["sent_parts"] == ["card_png"]
+        assert len(calls) == calls_before + 1
 
         # Export HTML ejecutivo autocontenido con foto base64 y trazabilidad del inspector.
         exported = client.get(f"/api/v1/reports/{body['report_id']}/export")

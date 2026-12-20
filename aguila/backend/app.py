@@ -50,7 +50,9 @@ from aguila.backend.notifier import (
     TelegramHttpChannel,
 )
 from aguila.backend.normativa import build_normativa_router
-from aguila.backend.report_renderer import RenderedReportBundle, build_report_bundle
+from aguila.backend.report_renderer import (
+    RenderedReportCard, build_report_card, render_executive_html_report, report_html_filename,
+)
 from aguila.backend.reporting import ReceptionReportBuilder
 from aguila.backend.storage import AguilaV2Storage
 from aguila.domain.acoustic import TAP_REPORT_NOTICE, analyze_ceramic_tap_wav, build_tap_check
@@ -449,15 +451,17 @@ def create_app(
             observations=[o.model_copy(update={"remediation_decision": None}) for o in observations],
         )
 
-    def _build_report_bundle_for(report: InspectionReportVersion) -> RenderedReportBundle:
-        snapshot = report.render_snapshot or _report_render_snapshot(
+    def _render_snapshot_for(report: InspectionReportVersion) -> ReportRenderSnapshot:
+        return report.render_snapshot or _report_render_snapshot(
             report.site_id, report.unit_id, storage.list_control_instances(report.session_id),
             storage.list_observations(session_id=report.session_id, include_seed=False),
         )
-        return build_report_bundle(
-            report=report, site_name=snapshot.site_name, protocols=protocols, contracts=contracts,
-            controls=snapshot.controls, observations=snapshot.observations,
-            handover_status=snapshot.handover_status, vault=vault,
+
+    def _build_report_card_for(report: InspectionReportVersion) -> RenderedReportCard:
+        snapshot = _render_snapshot_for(report)
+        return build_report_card(
+            report=report, site_name=snapshot.site_name, protocols=protocols,
+            observations=snapshot.observations, handover_status=snapshot.handover_status, vault=vault,
         )
 
     async def _dispatch_report_via_channel(
@@ -468,8 +472,8 @@ def create_app(
         if isinstance(channel, SimulatedTelegramChannel):
             if not force_send:
                 return report, None
-            bundle = _build_report_bundle_for(report)
-            res = channel.send_report(bundle)
+            card = _build_report_card_for(report)
+            res = channel.send_report(card)
             return report, NotificationResult(
                 outcome="OFFLINE_LOCAL",
                 error="Telegram real deshabilitado (modo simulación / dry-run).",
@@ -489,8 +493,8 @@ def create_app(
         if not force_send and (cfg.offline_mode or report.recipient_warning is not None):
             return report, None
 
-        bundle = _build_report_bundle_for(report)
-        res = await asyncio.to_thread(channel.send_report, bundle)  # type: ignore[attr-defined]
+        card = _build_report_card_for(report)
+        res = await asyncio.to_thread(channel.send_report, card)  # type: ignore[attr-defined]
         new_status: DeliveryStatus = report.delivery_status
         if res.outcome == "PROVIDER_ACCEPTED":
             new_status = "ALERT_SENT"
@@ -1541,11 +1545,16 @@ def create_app(
             raise HTTPException(status_code=404, detail="Informe no encontrado.")
         if not cfg.development and report.site_id != cfg.site_id:
             raise HTTPException(status_code=403, detail="Obra no autorizada.")
-        bundle = _build_report_bundle_for(report)
+        snapshot = _render_snapshot_for(report)
+        html_bytes = render_executive_html_report(
+            report=report, site_name=snapshot.site_name, protocols=protocols, contracts=contracts,
+            controls=snapshot.controls, observations=snapshot.observations,
+            handover_status=snapshot.handover_status, vault=vault,
+        )
         disp = "attachment" if download else "inline"
         return HTMLResponse(
-            content=bundle.html_bytes.decode("utf-8"),
-            headers={"Content-Disposition": f'{disp}; filename="{bundle.html_filename}"'},
+            content=html_bytes.decode("utf-8"),
+            headers={"Content-Disposition": f'{disp}; filename="{report_html_filename(report)}"'},
         )
 
     @app.get("/api/v1/manager/dashboard")

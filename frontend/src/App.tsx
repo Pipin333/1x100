@@ -1102,7 +1102,7 @@ export default function App({
       if (res.outcome === "PROVIDER_ACCEPTED") {
         setBanner({
           kind: "ok",
-          text: `Informe enviado a Telegram (tarjeta, resumen e informe adjunto).`,
+          text: `Tarjeta de inspección enviada a Telegram. El informe completo sigue disponible en Águila.`,
         });
       } else {
         setBanner({

@@ -7,10 +7,11 @@ import json
 import time
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
+from urllib.parse import quote
 
 import httpx
 
-from aguila.backend.report_renderer import RenderedReportBundle, format_clt_datetime
+from aguila.backend.report_renderer import RenderedReportCard, format_clt_datetime
 from aguila.backend.storage import AguilaV2Storage, OutboxItem
 from aguila.domain.models import DeliveryStatus, ObservationRecord
 
@@ -81,7 +82,7 @@ class SimulatedTelegramChannel:
             latency_ms=(time.monotonic() - t0) * 1000.0,
         )
 
-    def send_report(self, bundle: RenderedReportBundle) -> NotificationResult:
+    def send_report(self, card: RenderedReportCard) -> NotificationResult:
         """Simula envío de informe sin contactar red externa."""
         t0 = time.monotonic()
         if self.mode == "offline":
@@ -102,12 +103,12 @@ class SimulatedTelegramChannel:
                 error="Error simulado al enviar informe.",
                 latency_ms=(time.monotonic() - t0) * 1000.0,
             )
-        self.sent_report_ids.append(bundle.report_id)
+        self.sent_report_ids.append(card.report_id)
         return NotificationResult(
             outcome="PROVIDER_ACCEPTED",
             provider_message_id=f"sim_rep_{len(self.sent_report_ids):04d}",
             latency_ms=(time.monotonic() - t0) * 1000.0,
-            sent_parts=("card_png", "summary_text", "html_report"),
+            sent_parts=("card_png",),
         )
 
 
@@ -226,8 +227,8 @@ class TelegramHttpChannel:
             latency_ms=latency,
         )
 
-    def send_report(self, bundle: RenderedReportBundle) -> NotificationResult:
-        """Envía tarjeta PNG, resumen técnico HTML, documento HTML adjunto y fotos."""
+    def send_report(self, card: RenderedReportCard) -> NotificationResult:
+        """Envía una sola tarjeta ejecutiva con acceso al informe completo."""
         t0 = time.monotonic()
         if not self.is_enabled():
             return NotificationResult(
@@ -236,104 +237,29 @@ class TelegramHttpChannel:
                 latency_ms=(time.monotonic() - t0) * 1000.0,
             )
 
-        sent_parts: list[str] = []
-        warnings: list[str] = []
+        data: dict[str, Any] = {
+            "chat_id": self.chat_id,
+            "caption": card.short_caption_html,
+            "parse_mode": "HTML",
+        }
+        if self.public_url.startswith("https://"):
+            report_id = quote(card.report_id, safe="")
+            data["reply_markup"] = json.dumps({"inline_keyboard": [[{
+                "text": "Ver informe completo",
+                "url": f"{self.public_url}/api/v1/reports/{report_id}/export",
+            }]]}, ensure_ascii=False)
+
         with self._client() as client:
-            # 1. Tarjeta visual minimalista PNG
-            ok, card_msg_id, err, timed_out = self._post_api(
-                client,
-                "sendPhoto",
-                data={
-                    "chat_id": self.chat_id,
-                    "caption": bundle.short_caption_html,
-                    "parse_mode": "HTML",
-                },
-                files={"photo": ("resumen_aguila.png", bundle.card_png, "image/png")},
+            ok, message_id, err, timed_out = self._post_api(
+                client, "sendPhoto", data=data,
+                files={"photo": ("resumen_aguila.png", card.card_png, "image/png")},
             )
-            if not ok:
-                return NotificationResult(
-                    outcome="TIMEOUT_UNCERTAIN" if timed_out else "FAILED",
-                    error=err,
-                    latency_ms=(time.monotonic() - t0) * 1000.0,
-                )
-            sent_parts.append("card_png")
-
-            # 2. Ficha técnica estructurada + botón opcional al Dashboard HTTPS
-            msg_payload: dict[str, Any] = {
-                "chat_id": self.chat_id,
-                "text": bundle.summary_html,
-                "parse_mode": "HTML",
-            }
-            if self.public_url.startswith("https://"):
-                msg_payload["reply_markup"] = {
-                    "inline_keyboard": [
-                        [{"text": "Abrir Dashboard en Águila", "url": f"{self.public_url}/app"}]
-                    ]
-                }
-            ok_msg, _, err_msg, _ = self._post_api(client, "sendMessage", json_body=msg_payload)
-            if ok_msg:
-                sent_parts.append("summary_text")
-            elif err_msg:
-                warnings.append(err_msg)
-
-            # 3. Documento ejecutivo HTML autocontenido (con fotos embebidas)
-            ok_doc, _, err_doc, _ = self._post_api(
-                client,
-                "sendDocument",
-                data={
-                    "chat_id": self.chat_id,
-                    "caption": "Informe ejecutivo completo · Ábrelo en tu navegador o imprime como PDF.",
-                },
-                files={"document": (bundle.html_filename, bundle.html_bytes, "text/html")},
-            )
-            if ok_doc:
-                sent_parts.append("html_report")
-            elif err_doc:
-                warnings.append(err_doc)
-
-            # 4. Evidencias fotográficas reales de los hallazgos (si existen en disco)
-            if len(bundle.photo_attachments) == 1:
-                fname, raw_jpg, cap = bundle.photo_attachments[0]
-                ok_ph, _, err_ph, _ = self._post_api(
-                    client,
-                    "sendPhoto",
-                    data={"chat_id": self.chat_id, "caption": cap},
-                    files={"photo": (fname, raw_jpg, "image/jpeg")},
-                )
-                if ok_ph:
-                    sent_parts.append("evidence_photos")
-                elif err_ph:
-                    warnings.append(err_ph)
-            elif len(bundle.photo_attachments) >= 2:
-                media_items = []
-                files_map: dict[str, tuple[str, bytes, str]] = {}
-                for idx, (fname, raw_jpg, cap) in enumerate(bundle.photo_attachments[:10]):
-                    attach_key = f"ev_{idx}"
-                    media_items.append(
-                        {"type": "photo", "media": f"attach://{attach_key}", "caption": cap}
-                    )
-                    files_map[attach_key] = (fname, raw_jpg, "image/jpeg")
-                ok_mg, _, err_mg, _ = self._post_api(
-                    client,
-                    "sendMediaGroup",
-                    data={"chat_id": self.chat_id, "media": json.dumps(media_items, ensure_ascii=False)},
-                    files=files_map,
-                )
-                if ok_mg:
-                    sent_parts.append("evidence_photos")
-                elif err_mg:
-                    warnings.append(err_mg)
-
-        required_parts = {"card_png", "summary_text", "html_report"}
-        if bundle.photo_attachments:
-            required_parts.add("evidence_photos")
-        complete = required_parts.issubset(sent_parts)
         return NotificationResult(
-            outcome="PROVIDER_ACCEPTED" if complete else "FAILED",
-            provider_message_id=card_msg_id,
-            error="; ".join(warnings) if warnings else (None if complete else "Entrega parcial del informe."),
+            outcome="PROVIDER_ACCEPTED" if ok else ("TIMEOUT_UNCERTAIN" if timed_out else "FAILED"),
+            provider_message_id=message_id if ok else None,
+            error=err,
             latency_ms=(time.monotonic() - t0) * 1000.0,
-            sent_parts=tuple(sent_parts),
+            sent_parts=("card_png",) if ok else (),
         )
 
 
